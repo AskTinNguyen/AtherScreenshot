@@ -894,6 +894,14 @@ public:
     int Rate() const { return rate_; }
     int Channels() const { return ch_; }
     bool Seek(double t) { return SetPosition(reader_.Get(), t); }
+    double Duration() const {
+        PROPVARIANT v;
+        PropVariantInit(&v);
+        double d = 0;
+        if (SUCCEEDED(reader_->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &v)) && v.vt == VT_UI8) d = v.uhVal.QuadPart / kTicks;
+        PropVariantClear(&v);
+        return d;
+    }
     // One decoded buffer and its start time; false at the end.
     bool Read(std::vector<float>& out, double* t) {
         for (;;) {
@@ -1176,6 +1184,23 @@ private:
 bool AudioDecodes(const std::wstring& path) {
     AudioReader r;
     return r.Open(path);
+}
+
+struct AudioFileReader::Impl {
+    AudioReader r;
+};
+AudioFileReader::AudioFileReader() : p_(std::make_unique<Impl>()) {}
+AudioFileReader::~AudioFileReader() = default;
+bool AudioFileReader::Open(const std::wstring& path) { return p_->r.Open(path); }
+int AudioFileReader::Rate() const { return p_->r.Rate(); }
+int AudioFileReader::Channels() const { return p_->r.Channels(); }
+double AudioFileReader::Duration() const { return p_->r.Duration(); }
+bool AudioFileReader::Seek(double t) { return p_->r.Seek(t); }
+bool AudioFileReader::Read(std::vector<float>& out, double* t) {
+    double at = 0;
+    const bool ok = p_->r.Read(out, &at);
+    if (t) *t = at;
+    return ok;
 }
 
 bool DecodeAudio(const std::wstring& path, int* rate, int* channels, std::vector<float>* samples) {

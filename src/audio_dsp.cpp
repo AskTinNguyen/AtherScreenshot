@@ -47,6 +47,39 @@ PcmBuffer Convert(const PcmBuffer& in, int rate, int channels) {
     return out;
 }
 
+StreamConverter::StreamConverter(int inRate, int inChannels, int outRate, int outChannels)
+    : step_((double)std::max(1, inRate) / std::max(1, outRate)), inCh_(std::max(1, inChannels)), outCh_(std::max(1, outChannels)) {}
+
+void StreamConverter::Push(const float* in, size_t frames, std::vector<float>& out, bool last) {
+    for (size_t i = 0; i < frames; ++i) {
+        const float* f = in + i * inCh_;
+        if (outCh_ == 1) {
+            float v = 0;
+            for (int k = 0; k < inCh_; ++k) v += f[k];
+            buf_.push_back(v / (float)inCh_);
+        } else {
+            for (int c = 0; c < outCh_; ++c) buf_.push_back(f[std::min(c, inCh_ - 1)]);
+        }
+    }
+    const size_t n = buf_.size() / outCh_;
+    if (step_ == 1.0) {
+        out.insert(out.end(), buf_.begin(), buf_.end());
+        buf_.clear();
+        return;
+    }
+    // Output frame j is at input position j * step; keep the frame under the position for the next piece.
+    while (n && (pos_ + 1 < (double)n || (last && pos_ <= (double)(n - 1)))) {
+        const size_t i = (size_t)pos_;
+        const size_t i2 = std::min(i + 1, n - 1);
+        const float k = (float)(pos_ - (double)i);
+        for (int c = 0; c < outCh_; ++c) out.push_back(buf_[i * outCh_ + c] * (1 - k) + buf_[i2 * outCh_ + c] * k);
+        pos_ += step_;
+    }
+    const size_t drop = std::min((size_t)pos_, n);
+    buf_.erase(buf_.begin(), buf_.begin() + (ptrdiff_t)(drop * outCh_));
+    pos_ -= (double)drop;
+}
+
 PcmBuffer MixBuffers(const std::vector<const PcmBuffer*>& in) {
     PcmBuffer out;
     if (in.empty()) return out;
@@ -57,11 +90,13 @@ PcmBuffer MixBuffers(const std::vector<const PcmBuffer*>& in) {
     out.samples.assign(len, 0.f);
     for (const auto* b : in)
         for (size_t i = 0; i < b->samples.size(); ++i) out.samples[i] += b->samples[i];
-    for (float& v : out.samples) {  // soft knee above -3 dB, so two loud voices at once don't clip
-        const float a = std::fabs(v);
-        if (a > 0.707f) v = (v > 0 ? 1.f : -1.f) * (0.707f + (1 - 0.707f) * std::tanh((a - 0.707f) / (1 - 0.707f)));
-    }
+    for (float& v : out.samples) v = SoftLimit(v);  // two loud voices at once don't clip
     return out;
+}
+
+float SoftLimit(float v) {
+    const float a = std::fabs(v);
+    return a > 0.707f ? (v > 0 ? 1.f : -1.f) * (0.707f + (1 - 0.707f) * std::tanh((a - 0.707f) / (1 - 0.707f))) : v;
 }
 
 std::vector<float> PeaksOf(const PcmBuffer& b, int buckets) {
@@ -166,6 +201,24 @@ ATHER_TEST(audio_dsp_convert_mix_and_levels) {
     CHECK(rms[10] < 0.01f && rms[90] > 0.3f);
     CHECK(MeterLevel(loud.samples.data(), loud.samples.size()) > 0.8f);
     CHECK_EQ(MeterLevel(nullptr, 0), 0.f);
+}
+
+ATHER_TEST(audio_dsp_stream_converter_matches_convert) {
+    const PcmBuffer in = Tone(1.3, 0.5f, 44100, 2);
+    for (const auto& to : std::vector<std::pair<int, int>>{{48000, 2}, {16000, 1}, {44100, 1}, {48000, 1}}) {
+        const PcmBuffer whole = Convert(in, to.first, to.second);
+        StreamConverter sc(in.rate, in.channels, to.first, to.second);
+        std::vector<float> out;
+        const size_t piece = 1000;
+        for (size_t f = 0; f < in.Frames(); f += piece) {
+            const size_t k = std::min(piece, in.Frames() - f);
+            sc.Push(&in.samples[f * in.channels], k, out, f + k >= in.Frames());
+        }
+        CHECK_EQ(out.size(), whole.samples.size());
+        float worst = 0;
+        for (size_t i = 0; i < std::min(out.size(), whole.samples.size()); ++i) worst = std::max(worst, std::fabs(out[i] - whole.samples[i]));
+        CHECK(worst < 1e-4f);
+    }
 }
 
 ATHER_TEST(audio_dsp_join_spans_fades_at_joins) {

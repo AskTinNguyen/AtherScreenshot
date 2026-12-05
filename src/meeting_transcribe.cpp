@@ -40,14 +40,14 @@ const std::vector<std::pair<std::wstring, std::wstring>>& MeetingLanguages() {
 
 bool TranscribeAudio(const std::wstring& path, const std::wstring& language, SpeechResult* out, std::wstring* error,
                      const std::function<bool()>& cancelled) {
-    PcmBuffer pcm;
-    if (!ReadPcm(path, &pcm)) {
-        if (error) *error = L"Can't read " + FileNameOf(path) + L".";
+    std::vector<int16_t> s16;  // an hour is 115 MB at 16 kHz: fine, where float at the file's own rate isn't
+    const bool read = StreamPcm(path, 16000, 1, [&](const float* p, size_t n) {
+        for (size_t i = 0; i < n; ++i) s16.push_back((int16_t)std::lround(std::clamp(p[i], -1.f, 1.f) * 32767));
+    }, cancelled);
+    if (!read) {
+        if (error) *error = cancelled && cancelled() ? L"Cancelled." : L"Can't read " + FileNameOf(path) + L".";
         return false;
     }
-    const PcmBuffer mono = Convert(pcm, 16000, 1);
-    std::vector<int16_t> s16(mono.samples.size());
-    for (size_t i = 0; i < s16.size(); ++i) s16[i] = (int16_t)std::lround(std::clamp(mono.samples[i], -1.f, 1.f) * 32767);
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
     const std::wstring wav = std::wstring(tmp) + L"ather-meeting-" + std::to_wstring(GetCurrentProcessId()) + L"-" + NewUuid() + L".wav";
@@ -132,12 +132,12 @@ void ResumePendingTranscripts() {
         if (f != INVALID_HANDLE_VALUE) {
             do {
                 const std::wstring dir = store.Root() + L"\\" + fd.cFileName, tracks = dir + L"\\tracks";
-                bool small = true;
+                bool empty = true;
                 for (const wchar_t* t : {L"\\others.m4a", L"\\you.m4a"}) {
                     WIN32_FILE_ATTRIBUTE_DATA a{};
-                    if (GetFileAttributesExW((tracks + t).c_str(), GetFileExInfoStandard, &a) && (a.nFileSizeHigh || a.nFileSizeLow >= 4096)) small = false;
+                    if (GetFileAttributesExW((tracks + t).c_str(), GetFileExInfoStandard, &a) && (a.nFileSizeHigh || a.nFileSizeLow >= 4096)) empty = false;
                 }
-                if (!small) continue;
+                if (!empty) continue;
                 for (const wchar_t* t : {L"\\others.m4a", L"\\you.m4a"}) DeleteFileW((tracks + t).c_str());
                 RemoveDirectoryW(tracks.c_str());
                 RemoveDirectoryW(dir.c_str());
