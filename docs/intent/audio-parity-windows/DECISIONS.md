@@ -92,3 +92,25 @@ Windows' default recognizer. The transcript records `Windows speech recognition 
 **D16. No summaries on Windows.** The Mac's summary uses Apple Intelligence on the device; Windows has no local model the
 app may use without a dependency, and sending meetings to a server is not allowed. The `MeetingSummarize` setting is not
 shown on Windows; summaries the Mac wrote into a shared meeting.json are kept and shown.
+
+## Audio gallery (milestone 6)
+
+**D17. The gallery's view state uses the Mac's key names** (`AudioGallerySort`, `AudioGalleryOpen`), kept in the
+Meetings window's own `meetings.ini [View]` beside its placement, not in settings.ini: they are window state, not
+settings.
+
+**D18. The Summary filter only shows when some meeting has a summary.** Windows writes none (D16), so the row would
+always be empty; meetings summarized on a Mac still get it.
+
+**D19. Clicking a tag pill in the header filters by that tag.** One click to "show me everything tagged client"; the tag
+picker (T or "+ Tag") is where tags are added and removed.
+
+## Formats (milestone 7)
+
+**D20. "Save the recording as" lives in the Export menu**, as on the Mac: M4A, WAV, FLAC (only when Windows' FLAC
+encoder and container can be created, checked once by writing a moment of silence), and the recorder's original when
+there is one. WAV is written by the app itself (16-bit PCM, streamed), M4A through the AAC encoder already used for
+recordings. The file is revealed in File Explorer when done.
+
+**D21. A recorder's Opus original that Windows can't decode falls back to the meeting's own audio.** Windows only
+decodes Opus with the optional Web Media Extensions; meeting.m4a is the same recording, so saving still works.

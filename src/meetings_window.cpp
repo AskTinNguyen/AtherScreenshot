@@ -1,5 +1,7 @@
 #include "meetings_window.h"
 
+#include "audio_convert.h"
+
 #include <commctrl.h>
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -462,6 +464,28 @@ public:
         });
     }
 
+    // "Save the recording as": the meeting's sound as M4A, WAV or FLAC (or the recorder's original) beside its files.
+    void SaveAudio(AudioFormat f) {
+        const Meeting* m0 = Open();
+        if (!m0 || !working.empty()) return;
+        const Meeting m = *m0;
+        SetWorking(L"Saving…");
+        MeetingStore::UseFolder(m.id, true);
+        Worker([m, f] {
+            std::wstring out, err;
+            const bool ok = audio_convert::Save(m, f, &out, &err);
+            MeetingStore::UseFolder(m.id, false);
+            RunOnUi([ok, out, err] {
+                Win* w = Instance();
+                if (ok) RevealInExplorer({out});
+                if (!w) return;
+                w->working.clear();
+                w->ed.status = ok ? L"Saved " + FileNameOf(out) : L"Couldn't save: " + err;
+                w->Invalidate();
+            });
+        });
+    }
+
     void CleanUp(bool fillers, bool repeats, bool pauses) {
         const Meeting* m = Open();
         if (!m || !working.empty()) return;
@@ -507,8 +531,12 @@ public:
     void ExportMenu(const RECT& r) {
         const Meeting* m = Open();
         if (!m) return;
-        HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING | (FileExists(PlayablePath(*m)) && working.empty() ? 0 : MF_GRAYED), 10, L"Edited audio (.m4a)");
+        HMENU menu = CreatePopupMenu(), formats = CreatePopupMenu();
+        const bool canSave = FileExists(PlayablePath(*m)) && working.empty();
+        AppendMenuW(menu, MF_STRING | (canSave ? 0 : MF_GRAYED), 10, L"Edited audio (.m4a)");
+        const auto available = AudioFormatsFor(*m);
+        for (size_t i = 0; i < available.size(); ++i) AppendMenuW(formats, MF_STRING, 40 + (UINT_PTR)available[i], AudioFormatLabel(available[i]));
+        AppendMenuW(menu, MF_POPUP | (canSave ? 0 : MF_GRAYED), (UINT_PTR)formats, L"Save the recording as");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         const MeetingExportKind kinds[] = {MeetingExportKind::Markdown, MeetingExportKind::Text, MeetingExportKind::Srt, MeetingExportKind::Json};
         for (int i = 0; i < 4; ++i) AppendMenuW(menu, MF_STRING, 20 + i, (std::wstring(L"Edited transcript: ") + ExportTitle(kinds[i])).c_str());
@@ -516,6 +544,7 @@ public:
         for (int i = 0; i < 3; ++i) AppendMenuW(menu, MF_STRING, 30 + i, (std::wstring(L"Full transcript: ") + ExportTitle(kinds[i])).c_str());
         const int id = PopupAt(menu, r);
         if (id == 10) ExportAudio();
+        if (id >= 40 && id < 44) SaveAudio((AudioFormat)(id - 40));
         if (id >= 20 && id < 24) ExportTranscript(kinds[id - 20], true);
         if (id >= 30 && id < 33) ExportTranscript(kinds[id - 30], false);
     }
@@ -1853,6 +1882,7 @@ bool Create(Win* win) {
         wc.lpszClassName = kClass;
         RegisterClassExW(&wc);
         registered = true;
+        Worker([] { FlacAvailable(); });  // known before the Export menu asks
     }
     POINT pt;
     GetCursorPos(&pt);
