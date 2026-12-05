@@ -9,6 +9,12 @@ struct SettingsUiHotkey {
     std::wstring key, title, defaultValue;
 };
 
+// A row with a button (the AI apps to connect): its label and hint, the button's text, and what it does.
+struct SettingsUiAction {
+    std::wstring label, hint, button;
+    std::function<void()> press;  // nullptr: the button shows a state only
+};
+
 struct SettingsUiHost {
     Settings* settings = nullptr;
     HICON icon = nullptr;
@@ -24,6 +30,8 @@ struct SettingsUiHost {
     std::function<std::wstring()> recorderStatus;
     std::function<void()> setUpRecorder;
     std::function<void()> forgetRecorder;
+    // Settings › AI agents › Connect your AI apps (asked again after each button press).
+    std::function<std::vector<SettingsUiAction>()> agentApps;
 };
 
 // Native settings window: search, toggles, choices, inline text/number fields, folder picker and a

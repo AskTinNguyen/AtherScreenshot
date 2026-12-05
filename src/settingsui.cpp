@@ -254,6 +254,18 @@ void Window::Build() {
     add(Kind::Toggle, L"AiAgents", L"AllowAgents", L"Allow AI agents (MCP)",
         L"Claude Code, Codex and other agents on this PC can take screenshots, record and search the gallery", L"0");
     add(Kind::Number, L"AiAgents", L"AgentPort", L"Agent port", L"Local port for agents (127.0.0.1 only)", L"47821", 1024, 65535);
+    if (host.agentApps) {
+        int n = 0;
+        for (const auto& a : host.agentApps()) {
+            Row* r = add(Kind::Action, L"AiAgents", (L"Connect" + std::to_wstring(++n)).c_str(), L"", L"", L"");
+            r->label = a.label;
+            r->hint = a.hint;
+            r->get = [b = a.button] { return b; };
+            r->set = [p = a.press](const std::wstring&) {
+                if (p) p();
+            };
+        }
+    }
 
     header(L"QuickPrompts");
     {
@@ -468,9 +480,17 @@ void Window::Click(POINT p, bool right) {
     }
     switch (r.kind) {
         case Kind::Toggle: Write(i, r.value == L"1" ? L"0" : L"1"); break;
-        case Kind::Action:
-            if (r.set) r.set(L"");
+        case Kind::Action: {
+            const auto press = r.set;  // a copy: the rows are built again after it
+            if (press) press(L"");
+            if (g_win == this && hwnd) {  // the button's state (Connect → Disconnect) and labels follow
+                hover = -1;
+                Build();
+                Load();
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             break;
+        }
         case Kind::Choice: ShowChoices(i); break;
         case Kind::Folder:
             if (PtInRect(&r.browse, p)) PickFolder(i);

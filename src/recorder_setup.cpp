@@ -1,6 +1,7 @@
 #include "recorder_setup.h"
 
 #include <dwmapi.h>
+#include <objbase.h>
 #include <windowsx.h>
 
 #include <algorithm>

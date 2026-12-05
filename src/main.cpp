@@ -19,6 +19,7 @@ using std::min;
 #include <gdiplus.h>
 
 #include "agent.h"
+#include "agent_clients.h"
 #include "bugreport.h"
 #include "capture.h"
 #include "compress.h"
@@ -827,6 +828,57 @@ void StartRecord(RecordFormat fmt, bool followWindow = false) {
                 });
 }
 
+// Settings › AI agents: a Connect button for each AI app on this PC (AgentClients.swift's AgentClientsRow).
+std::vector<SettingsUiAction> AgentAppRows() {
+    std::vector<SettingsUiAction> rows;
+    const std::wstring exe = ThisExecutable();
+    for (const auto& c : AgentClients()) {
+        const AgentClientState st = AgentClientStateOf(c, exe);
+        SettingsUiAction a;
+        a.label = L"Connect " + c.name;
+        a.hint = c.detail;
+        auto act = [c, exe](bool connect) {
+            std::wstring err;
+            if (!SetAgentClientConnected(c, connect, exe, &err)) {
+                ShowToast(L"Couldn't change " + c.name + L"'s settings", err, nullptr, nullptr, 7000);
+                return;
+            }
+            if (connect && !g_settings.agentsEnabled) {
+                g_settings.agentsEnabled = true;
+                g_settings.WriteBool(L"AiAgents", L"AllowAgents", true);
+                ApplyAgents();
+            }
+            ShowToast(c.name + (connect ? L" connected" : L" disconnected"), c.restart + L" to finish.", nullptr, nullptr, 6000);
+        };
+        switch (st) {
+            case AgentClientState::NotInstalled:
+                a.button = L"Not installed";
+                break;
+            case AgentClientState::Unreadable:
+                a.hint = L"Its config file isn't valid JSON; fix it first.";
+                a.button = L"Show config";
+                a.press = [c] { RevealInExplorer({AgentClientConfig(c)}); };
+                break;
+            case AgentClientState::On:
+                a.hint = L"Connected ✓ · " + c.detail;
+                a.button = L"Disconnect";
+                a.press = [act] { act(false); };
+                break;
+            case AgentClientState::OtherCopy:
+                a.hint = L"Connected to another copy of Ather Screenshot";
+                a.button = L"Use this copy";
+                a.press = [act] { act(true); };
+                break;
+            case AgentClientState::Off:
+                a.button = L"Connect";
+                a.press = [act] { act(true); };
+                break;
+        }
+        rows.push_back(std::move(a));
+    }
+    return rows;
+}
+
 // The recorder's mic gain picked in Settings, sent to the recorder when it changes.
 void ApplyRecorderGain() {
     static std::wstring applied = g_settings.Raw(L"Meetings", L"RecorderMicGain", L"0");
@@ -863,6 +915,7 @@ void OpenSettings() {
     h.recorderStatus = [] { return NeoStatusText(); };
     h.setUpRecorder = [] { ShowRecorderSetup(); };
     h.forgetRecorder = [] { NeoForget(); };
+    h.agentApps = [] { return AgentAppRows(); };
     ShowSettingsWindow(h);
 }
 
