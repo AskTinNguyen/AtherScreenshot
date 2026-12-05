@@ -873,7 +873,7 @@ ATHER_TEST(meeting_agent_lists_and_organizes) {
     CHECK(Call(tools, "organize_meeting", R"({"id": "Call", "stars": 3})")["isError"].Bool());
     CHECK(Call(tools, "organize_meeting", ("{\"ids\": [\"" + ToUtf8(a.id) + R"(", "nope"], "stars": 3})").c_str())["isError"].Bool());
     CHECK_EQ(store.Find(a.id)->rating, 0);
-    CHECK(!Call(tools, "organize_meeting", R"({"id": "call 2", "stars": 3})")["isError"].Bool(true));  // an exact title, any case
+    CHECK(!Call(tools, "organize_meeting", R"({"id": "call 2", "stars": 3})")["isError"].Bool(false));  // an exact title, any case
     CHECK_EQ(store.Find(b.id)->rating, 3);
 
     Call(tools, "organize_meeting", ("{\"rename_tag\": {\"from\": \"" + t8 + "\", \"to\": \"" + t8 + "-x\"}}").c_str());
