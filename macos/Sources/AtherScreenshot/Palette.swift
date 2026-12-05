@@ -8,6 +8,8 @@ struct PaletteItem {
     var icon = "circle"
     var hint = ""          // shortcut or detail on the right
     var toggled: Bool? = nil
+    var tab: Int? = nil     // which tab lists it (nil: found by search only)
+    var pinned = false      // shown first on every tab (stop or steer something running)
     var action: () -> Void
 }
 
@@ -24,6 +26,11 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
     private var all: [PaletteItem] = []
     private var shown: [PaletteItem] = []
     private var mruKey = "PaletteMRU"
+    private var tabTitles: [String] = []
+    private var recentTab: Int?
+    private var tab = 0
+    private var tabBar: PaletteTabBar!
+    private var tabBarH: NSLayoutConstraint!
     private var onSubmit: ((String) -> Void)?
     private var creator: (label: String, run: (String) -> Void)?  // offers "Label “typed text”" as the last row
     private var previousApp: NSRunningApplication?
@@ -82,11 +89,15 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
         sep.borderWidth = 0
         sep.fillColor = Theme.border
 
-        for v in [promptLabel!, field!, sep, scroll!] as [NSView] {
+        tabBar = PaletteTabBar()
+        tabBar.onSelect = { [weak self] i in self?.select(tab: i) }
+
+        for v in [promptLabel!, field!, tabBar!, sep, scroll!] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
         heightC = scroll.heightAnchor.constraint(equalToConstant: 0)
+        tabBarH = tabBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             promptLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
             promptLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
@@ -94,7 +105,11 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
             field.topAnchor.constraint(equalTo: promptLabel.bottomAnchor, constant: 4),
             field.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 18),
             field.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
-            sep.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 12),
+            tabBar.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 8),
+            tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            tabBarH,
+            sep.topAnchor.constraint(equalTo: tabBar.bottomAnchor, constant: 4),
             sep.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             sep.heightAnchor.constraint(equalToConstant: 1),
@@ -108,14 +123,22 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
         panel.contentView = root
     }
 
+    /// `tabs`: titles for a tab strip; items say which tab lists them. Without tabs every item is listed, most
+    /// recently used first.
     func show(_ items: [PaletteItem], placeholder: String = "Type a command…", mruKey: String = "PaletteMRU",
-              create: (String, (String) -> Void)? = nil) {
+              tabs: [String] = [], recentTab: Int? = nil, create: (String, (String) -> Void)? = nil) {
         if panel == nil { build() }
         if isVisible && onSubmit == nil && self.mruKey == mruKey { return close() }  // the hotkey again closes it
         self.mruKey = mruKey
         onSubmit = nil
         creator = create.map { (label: $0.0, run: $0.1) }
         all = items
+        tabTitles = tabs
+        self.recentTab = recentTab
+        tab = model.openTab
+        tabBar.titles = tabs
+        tabBar.isHidden = tabs.isEmpty
+        tabBarH.constant = tabs.isEmpty ? 0 : 26
         promptLabel.stringValue = ""
         promptLabel.isHidden = true
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.foregroundColor: Theme.muted, .font: Theme.font(18)])
@@ -131,6 +154,10 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
         creator = nil
         all = []
         shown = []
+        tabTitles = []
+        recentTab = nil
+        tabBar.isHidden = true
+        tabBarH.constant = 0
         table.reloadData()
         promptLabel.stringValue = title.uppercased()
         promptLabel.isHidden = false
@@ -175,35 +202,23 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
 
     private var mru: [String] {
         get { UserDefaults.standard.stringArray(forKey: mruKey) ?? [] }
-        set { UserDefaults.standard.set(Array(newValue.prefix(12)), forKey: mruKey) }
+        set { UserDefaults.standard.set(newValue, forKey: mruKey) }
     }
 
-    private func score(_ item: PaletteItem, _ words: [String]) -> Int? {
-        let title = item.title.lowercased(), hay = title + " " + item.keywords.lowercased() + " " + item.hint.lowercased()
-        var s = 0
-        for w in words {
-            guard let r = hay.range(of: w) else { return nil }
-            let titleHit = title.range(of: w)
-            if title.hasPrefix(w) { s += 100 }
-            else if let t = titleHit, t.lowerBound == title.startIndex || title[title.index(before: t.lowerBound)] == " " { s += 60 }
-            else if titleHit != nil { s += 30 }
-            else if r.lowerBound == hay.startIndex || hay[hay.index(before: r.lowerBound)] == " " { s += 15 }
-            else { s += 5 }
-        }
-        if let i = mru.firstIndex(of: item.id) { s += 12 - i }
-        return s
+    private var model: PaletteModel { PaletteModel(items: all, tabs: tabTitles, mru: mru, recentTab: recentTab) }
+
+    private func select(tab i: Int) {
+        guard tabTitles.indices.contains(i) else { return }
+        tab = i
+        field.stringValue = ""
+        filter()
     }
 
     private func filter() {
-        let q = field.stringValue.lowercased().split(separator: " ").map(String.init)
-        if q.isEmpty {
-            let recent = mru
-            shown = all.sorted { a, b in
-                let ia = recent.firstIndex(of: a.id) ?? Int.max, ib = recent.firstIndex(of: b.id) ?? Int.max
-                return ia < ib
-            }
-        } else {
-            shown = all.compactMap { i in score(i, q).map { (i, $0) } }.sorted { $0.1 > $1.1 }.map(\.0)
+        let m = model, query = field.stringValue
+        shown = m.rows(query: query, tab: tab)
+        if !tabTitles.isEmpty { tabBar.update(selected: tab, dimmed: m.dimmed(query: query), searching: !PaletteModel.words(query).isEmpty) }
+        if !PaletteModel.words(query).isEmpty {
             let text = field.stringValue.trimmingCharacters(in: .whitespaces)
             if let c = creator, !shown.contains(where: { $0.title.lowercased() == text.lowercased() }) {
                 shown.append(PaletteItem(id: "create", title: "\(c.label) “\(text)”", icon: "plus.circle", hint: "↩") { c.run(text) })
@@ -229,6 +244,12 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
         case #selector(NSResponder.moveDown(_:)): move(1)
         case #selector(NSResponder.moveUp(_:)): move(-1)
         case #selector(NSResponder.insertNewline(_:)): run()
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+            guard !tabTitles.isEmpty else { return false }
+            if field.stringValue.isEmpty {
+                let d = sel == #selector(NSResponder.insertTab(_:)) ? 1 : -1
+                select(tab: (tab + d + tabTitles.count) % tabTitles.count)
+            }
         case #selector(NSResponder.cancelOperation(_:)): close(); restoreFocus()
         default: return false
         }
@@ -237,6 +258,9 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
 
     private func key(_ e: NSEvent) -> Bool {
         if e.keyCode == UInt16(kVK_ANSI_K) && e.modifierFlags.contains(.command) { close(); restoreFocus(); return true }
+        // ⌘1…⌘5 jump to a tab.
+        if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, let ch = e.charactersIgnoringModifiers,
+           let n = Int(ch), n >= 1, n <= tabTitles.count { select(tab: n - 1); return true }
         return false
     }
 
@@ -265,10 +289,7 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
             restoreFocus()
             return DispatchQueue.main.async { item.action() }
         }
-        var m = mru
-        m.removeAll { $0 == item.id }
-        m.insert(item.id, at: 0)
-        mru = m
+        mru = PaletteModel.ran(item.id, mru: mru)
         close()
         restoreFocus()
         DispatchQueue.main.async { item.action() }
@@ -284,7 +305,7 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
         let item = shown[row]
         let v = NSView()
         let icon = NSImageView(image: NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) ?? NSImage())
-        icon.contentTintColor = Theme.textDim
+        icon.contentTintColor = item.pinned ? .systemRed : Theme.textDim
         icon.symbolConfiguration = .init(pointSize: 14, weight: .regular)
         let title = NSTextField(labelWithString: item.title)
         title.font = Theme.font(14)
@@ -344,4 +365,55 @@ private final class PaletteRowView: NSTableRowView {
         NSBezierPath(roundedRect: NSRect(x: r.minX + 3, y: r.midY - 9, width: 3, height: 18), xRadius: 1.5, yRadius: 1.5).fill()
     }
     override var isEmphasized: Bool { get { true } set {} }
+}
+
+/// The palette's tab strip: titles in a row, the selected one underlined; while searching, tabs with no match fade.
+private final class PaletteTabBar: NSView {
+    var onSelect: ((Int) -> Void)?
+    var titles: [String] = [] { didSet { needsDisplay = true } }
+    private var selected = 0, dimmed: Set<Int> = [], searching = false
+    private var frames: [NSRect] = []
+
+    func update(selected: Int, dimmed: Set<Int>, searching: Bool) {
+        self.selected = selected
+        self.dimmed = dimmed
+        self.searching = searching
+        needsDisplay = true
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        frames = []
+        var x: CGFloat = 8
+        for (i, t) in titles.enumerated() {
+            let on = !searching && i == selected
+            let color = dimmed.contains(i) ? Theme.muted.withAlphaComponent(0.45) : on ? Theme.text : Theme.textDim
+            let a: [NSAttributedString.Key: Any] = [.font: Theme.font(12, on ? .semibold : .regular), .foregroundColor: color]
+            let size = (t as NSString).size(withAttributes: a)
+            let f = NSRect(x: x - 8, y: 0, width: size.width + 16, height: bounds.height)
+            (t as NSString).draw(at: NSPoint(x: x, y: (bounds.height - size.height) / 2 - 1), withAttributes: a)
+            if on {
+                Theme.accent.setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: bounds.height - 2, width: size.width, height: 2), xRadius: 1, yRadius: 1).fill()
+            }
+            frames.append(f)
+            x += size.width + 18
+        }
+        let hint = "⇥ switch tab" as NSString
+        let ha: [NSAttributedString.Key: Any] = [.font: Theme.font(11), .foregroundColor: Theme.muted]
+        let hs = hint.size(withAttributes: ha)
+        if !searching { hint.draw(at: NSPoint(x: bounds.width - hs.width - 8, y: (bounds.height - hs.height) / 2 - 1), withAttributes: ha) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if let i = frames.firstIndex(where: { $0.contains(p) }) { onSelect?(i) }
+    }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .tabGroup }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityLabel() -> String? {
+        titles.enumerated().map { $0.offset == selected ? "\($0.element), selected" : $0.element }.joined(separator: ", ")
+    }
 }

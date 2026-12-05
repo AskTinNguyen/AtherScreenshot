@@ -93,12 +93,18 @@ struct Meeting: Codable, Identifiable, Hashable {
     var names: [String: String] = [:]   // speaker → name shown ("others" → "Guest")
     var outputs: [MeetingOutput] = []
     var imported = false                // opened from an audio file rather than recorded
+    var cleanSound = false              // play and export clean.m4a ("Clean up the sound"); the original stays
+    var cleanVersion = 0                // which version of the clean-up made clean.m4a (SoundCleanup.version)
+    var tags: [String] = []             // labels, as in the capture gallery (see AudioLibrary)
+    var rating = 0                      // 0–5 stars; 1 or more counts as starred
+
+    var fromRecorder = false                // not saved: collected from a voice recorder (recorder.ogg next to it)
 
     var folder = URL(fileURLWithPath: "/")  // not saved: where meeting.json was found
 
     enum CodingKeys: String, CodingKey {
         case format, id, title, created, duration, app, hasOthers, hasYou, micName, markers, lines, notes, summary, transcript,
-             transcriptError, transcriptEngine, language, summaryError, cuts, names, outputs, imported
+             transcriptError, transcriptEngine, language, summaryError, cuts, names, outputs, imported, cleanSound, cleanVersion, tags, rating
     }
 
     init() {}
@@ -112,6 +118,9 @@ struct Meeting: Codable, Identifiable, Hashable {
         summary = c.value(.summary, nil); transcript = c.value(.transcript, .none); transcriptError = c.value(.transcriptError, nil)
         transcriptEngine = c.value(.transcriptEngine, nil); language = c.value(.language, nil); summaryError = c.value(.summaryError, nil)
         cuts = c.value(.cuts, []); names = c.value(.names, [:]); outputs = c.value(.outputs, []); imported = c.value(.imported, false)
+        cleanSound = c.value(.cleanSound, false)
+        cleanVersion = c.value(.cleanVersion, cleanSound ? 1 : 0)
+        tags = c.value(.tags, []); rating = min(5, max(0, c.value(.rating, 0)))
     }
 
     func name(_ s: Speaker) -> String {
@@ -123,11 +132,18 @@ struct Meeting: Codable, Identifiable, Hashable {
     var jsonURL: URL { folder.appendingPathComponent("meeting.json") }
     var markdownURL: URL { folder.appendingPathComponent("transcript.md") }
     var agentURL: URL { folder.appendingPathComponent("transcript.json") }
-    // meeting.m4a, or (before it's mixed) the first track there is.
-    var playableURL: URL {
+    var cleanURL: URL { folder.appendingPathComponent("clean.m4a") }
+    // The recording as it was: meeting.m4a, or (before it's mixed) the first track there is.
+    var originalAudioURL: URL {
         if FileManager.default.fileExists(atPath: audioURL.path) { return audioURL }
         return tracks.map(trackURL).first { FileManager.default.fileExists(atPath: $0.path) } ?? audioURL
     }
+    // What's played, edited, transcribed and exported: the cleaned-up sound when it's on, else the original.
+    var playableURL: URL {
+        if cleanSound, FileManager.default.fileExists(atPath: cleanURL.path) { return cleanURL }
+        return originalAudioURL
+    }
+    var soundIsClean: Bool { playableURL == cleanURL }
     var editedAudioURL: URL { folder.appendingPathComponent("edited.m4a") }
     func trackURL(_ s: Speaker) -> URL { folder.appendingPathComponent("tracks/\(s == .me ? "you" : "others").m4a") }
     var tracks: [Speaker] { (hasOthers ? [Speaker.others] : []) + (hasYou ? [.me] : []) }
@@ -143,7 +159,7 @@ struct Meeting: Codable, Identifiable, Hashable {
 
     // Plain text for search: title, notes, markers, transcript, summary.
     var searchText: String {
-        var s = [title, notes, app] + markers.map(\.label) + lines.map(\.text)
+        var s = [title, notes, app] + tags + markers.map(\.label) + lines.map(\.text)
         if let m = summary { s += [m.overview] + m.keyPoints + m.decisions + m.actionItems }
         return s.joined(separator: "\n").lowercased()
     }
@@ -172,6 +188,12 @@ enum MeetingFormat {
     static let dateTime: DateFormatter = {
         let f = DateFormatter()
         f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
+    static let time: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .none
         f.timeStyle = .short
         return f
     }()
@@ -353,6 +375,7 @@ final class MeetingStore: ObservableObject {
         let u = dir.appendingPathComponent("meeting.json")
         guard let d = try? Data(contentsOf: u), var m = try? decoder.decode(Meeting.self, from: d) else { return nil }
         m.folder = dir
+        m.fromRecorder = FileManager.default.fileExists(atPath: dir.appendingPathComponent(NeoCollector.originalName).path)
         return m
     }
 
@@ -420,14 +443,29 @@ final class MeetingStore: ObservableObject {
         return u
     }
 
-    // Renaming also renames the folder (unless that fails, e.g. a file in it is open elsewhere).
+    // Renaming also renames the folder (unless that fails, e.g. a file in it is open elsewhere), except while a job
+    // is writing into it (clean-up, mixing, transcribing): moving it then would lose the job's result, so only the
+    // title changes.
     func rename(_ id: UUID, to title: String) {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, var m = meeting(id), m.title != t else { return }
         m.title = t
-        let dst = uniqueFolder(folderName(created: m.created, title: t))
-        if (try? FileManager.default.moveItem(at: m.folder, to: dst)) != nil { m.folder = dst }
+        if !busy.contains(id), !MeetingStore.folderInUse(id) {
+            let dst = uniqueFolder(folderName(created: m.created, title: t))
+            if (try? FileManager.default.moveItem(at: m.folder, to: dst)) != nil { m.folder = dst }
+        }
         save(m)
+    }
+
+    // Meetings whose folder a background job (mixing the tracks) is writing into, from any thread.
+    private static let inUseLock = NSLock()
+    private static var inUse: [UUID: Int] = [:]
+    static func folderInUse(_ id: UUID) -> Bool { inUseLock.withLock { inUse[id, default: 0] > 0 } }
+    static func useFolder(_ id: UUID, _ on: Bool) {
+        inUseLock.withLock {
+            inUse[id, default: 0] += on ? 1 : -1
+            if inUse[id, default: 0] <= 0 { inUse[id] = nil }
+        }
     }
 
     // To the Trash, so it can be put back.
@@ -454,7 +492,9 @@ final class MeetingStore: ObservableObject {
 enum Waveform {
     // The loudest sample in each of `buckets` slices of the file, 0…1. Cached next to the file (".peaks").
     static func peaks(_ url: URL, buckets: Int = 1200) -> [Float] {
-        let cache = url.deletingLastPathComponent().appendingPathComponent(".peaks-\(buckets)")
+        // One cache per audio file in the folder (the original and the cleaned-up sound differ between words).
+        let stem = url.deletingPathExtension().lastPathComponent
+        let cache = url.deletingLastPathComponent().appendingPathComponent(stem == "meeting" ? ".peaks-\(buckets)" : ".peaks-\(stem)-\(buckets)")
         let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
         if let cm = (try? cache.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate), cm >= mtime,
            let d = try? Data(contentsOf: cache), d.count == buckets * 4 {

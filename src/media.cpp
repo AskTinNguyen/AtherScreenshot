@@ -426,6 +426,8 @@ HRESULT Mp4Writer::Begin(const std::wstring& path, int w, int h, int fps, int au
     ComPtr<IMFMediaType> out, in;
     HRESULT hr = MFCreateAttributes(&attr, 2);
     if (SUCCEEDED(hr)) hr = attr->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+    // MPEG-4 whatever the extension (.m4a for sound only isn't mapped to a container by name).
+    if (SUCCEEDED(hr)) hr = attr->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
     if (SUCCEEDED(hr)) hr = MFCreateSinkWriterFromURL(path.c_str(), nullptr, attr.Get(), &p_->writer);
     // Screen content: ~0.12 bits per pixel per frame keeps text crisp.
     const UINT32 bitrate = videoBps ? videoBps : (UINT32)std::clamp<double>((double)w * h * fps * 0.12, 2e6, 50e6);

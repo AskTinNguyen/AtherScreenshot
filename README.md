@@ -50,7 +50,7 @@ Checksums: [macOS](https://github.com/AskTinNguyen/AtherScreenshot/releases/down
 | 🧩 **Compose** | Drop screenshots into screenshots, extend the canvas for notes, and make collages in one key |
 | 🎥 **Record** | MP4 with system audio and mic, or GIF; follows a window; shows clicks, keystrokes and your game controller |
 | 🎬 **Edit video** | Trim, crop, speed, join several videos, auto captions, callouts, emoji, blur, zoom and title cards, with animations (fade, pop, slide, typewriter); any video, not just your recordings |
-| 🎙️ **Meetings** (Mac) | Record a call's sound (Zoom, Meet, Teams, Slack…): everyone else and you on separate tracks. A transcript that says who spoke, marked moments, and a summary with action items, all made on your Mac. Edit the audio by editing the text: cut words, remove filler words and long pauses, export clean audio and notes ([how](#meetings-mac)) |
+| 🎙️ **Meetings** | Record a call's sound (Zoom, Meet, Teams, Slack…): everyone else and you on separate tracks. A transcript that says who spoke, marked moments, and (on the Mac) a summary with action items, all made on your computer. Edit the audio by editing the text: cut words, remove filler words and long pauses, export clean audio and notes. A Boya Notra Neo voice recorder's recordings arrive as meetings over Bluetooth ([how](#meetings)) |
 | 🐞 **Bug reports** | Say "bug start", describe the bug, say "bug stop": one folder with the screenshot and what you said on it, a clip of the recording, your narration and the game's logs ([how](#bug-reports)) |
 | 🔍 **Review video** | Step 60 fps recordings frame by frame, leave notes on exact frames, and save a review video with the notes in it for another team (Windows) |
 | 📋 **Copy a clip** | Mark part of a video and press `Ctrl+C` (`⌘C`): it's saved as an MP4 and put on the clipboard, ready to paste into Slack. Or copy the frame on screen as a picture |
@@ -77,7 +77,7 @@ OCR, tags and search run on your computer. Upload is off until you set it up. Au
 | Capture gallery | `⌃⌥H` | `Ctrl+Alt+H` |
 | Record MP4 / GIF (press again to stop) | `⌃⌥5` / `⌃⌥G` | `Shift+PrintScreen` / `Ctrl+Alt+PrintScreen` |
 | Bug report: start / stop | `⌃⌥B` | `Ctrl+Alt+B` |
-| Record meeting audio: start / stop / mark a moment | `⌃⌥M` / `⌃⌥⇧M` | (Mac only) |
+| Record meeting audio: start / stop / mark a moment | `⌃⌥M` / `⌃⌥⇧M` | `Ctrl+Alt+M` / `Ctrl+Alt+Shift+M` |
 | Insert a QuickPrompt (pick from the list) | `⌃⌥P` | `Ctrl+Alt+Space` |
 
 macOS reserves `⌘⇧3/4/5`, so the Mac defaults use `⌃⌥`. In the gallery and editors, `Ctrl` on Windows replaces `⌘` on the Mac.
@@ -170,9 +170,10 @@ Select a region, or use "Record a window", which follows one window wherever it 
 - **Game controller overlay:** with "Show game controller" on (`ShowGamepad`), a connected Xbox-style (XInput) controller is drawn in a corner of the video, like OBS's Input Overlay: a white controller whose sticks move, triggers fill and buttons light up as you use them. Pick the corner with `GamepadCorner` and how visible it is with "Controller opacity" (`GamepadOpacity`, 10–100%). Nothing is drawn while no controller is connected. PlayStation controllers show up when Steam Input or DS4Windows presents them as XInput.
 - When a recording finishes, the file is copied to the clipboard so you can paste it into chats.
 
-### Meetings (Mac)
+### Meetings
 
-Record a meeting's sound, then read, clean up and share it. Everything happens on your Mac: nothing is uploaded.
+Record a meeting's sound, then read, clean up and share it. Everything happens on your computer: nothing is uploaded.
+This section describes the Mac; [On Windows](#meetings-on-windows) below lists what differs there.
 
 - **Record:** press `⌃⌥M` during a call (or "Record meeting audio" in the menu bar or palette), and again to stop.
   - **Others:** what the call plays (system audio), from all apps or only one (Settings › Meetings › Others' sound from).
@@ -185,9 +186,9 @@ Record a meeting's sound, then read, clean up and share it. Everything happens o
   - `tracks/others.m4a` and `tracks/you.m4a`: one source each.
   - `transcript.md`: notes with the summary, action items, marked moments and the transcript.
   - `transcript.json`: the same for AI agents, word by word.
-- **Transcript:** made on the Mac after you stop (macOS 26+: Apple's long-form speech recognizer; earlier: on-device recognition). Each line says who spoke: **You** (microphone) or **Others** (system audio); rename either per meeting. A line your microphone only picked up from the speakers is dropped as echo.
+- **Transcript:** made on the Mac after you stop (macOS 26+: Apple's long-form speech recognizer, or its dictation model for languages the long-form one doesn't have, such as Vietnamese; earlier: on-device recognition). It's in the language set in Settings › Meetings › Transcript language (your Mac's language by default); it doesn't translate. To redo one recording in another language: ⋯ › Transcribe again in. Each line says who spoke: **You** (microphone) or **Others** (system audio); rename either per meeting. A line your microphone only picked up from the speakers is dropped as echo.
 - **Summary** (Apple Intelligence, macOS 26+): a summary, key points, decisions and action items, written by the on-device model. **Create** writes a follow-up email, show notes, key quotes or highlights.
-- **Meetings window** (menu bar › Meetings…): every meeting, searchable through titles, notes and transcripts. The selected one shows its waveform with cuts and markers (click to jump), the player (±15 s, 0.75–2×), the transcript, the summary and your notes.
+- **Meetings window** (menu bar › Meetings…): every meeting, searchable through titles, tags, notes and transcripts, filtered and sorted like the audio gallery (below). The selected one shows its waveform with cuts and markers (click to jump), the player (±15 s, 0.75–2×), the transcript, the summary and your notes.
 - **Edit the audio by editing the text:**
   - Click a word to play from it, ⇧-click to select a stretch, and `⌫` cuts it (struck through); `⌫` on cut words brings them back. `⌘Z` undoes.
   - **Clean up:** remove filler words (um, uh…), repeated words ("the the") and long pauses (over 1 s become 0.4 s).
@@ -196,8 +197,37 @@ Record a meeting's sound, then read, clean up and share it. Everything happens o
 - **Export:**
   - **Edited audio:** `edited.m4a`, joined with short fades. **Enhance** adds a rumble filter, gentle compression and even loudness.
   - **Transcript:** Markdown, text, SRT or JSON, with the cuts left out and re-timed, or in full.
+- **Audio gallery** (Meetings sidebar › Audio gallery): every recording as a card with its waveform, length, stars and tags.
+  - **Label and star:** right-click › Add tags… (or `T`), Rate (or `0`–`5`), Star. Tags and stars are saved in each meeting's `meeting.json`, so they move with its folder. Rename or delete a tag everywhere from the filter panel.
+  - **Rename:** one recording (also renames its folder), or several at once with a template: `{n}` number, `{name}` current title, `{date}`, `{length}`.
+  - **Filter and sort:** the filter button by the search field narrows to stars, tags (all of them), untagged, source (recorded meetings, voice recorder, opened files), date, length, transcript, summary, edits or cleaned-up sound; the arrows sort by date, title, length or stars. The sidebar list follows the same filters.
+  - **Several at once:** ⌘-click and ⇧-click select several, in the list or the gallery; right-click (or the gallery's toolbar) tags, rates, renames, shows in Finder or moves them all to the Trash. Double-click or `↩` opens one.
 - **Any audio:** "Open audio to edit…", or drop a file on the Meetings window: podcasts, voice memos or a video's sound get the same transcript, clean-up and export.
-- **AI agents:** `start_meeting_recording`, `stop_meeting_recording`, `add_meeting_marker`, `list_meetings`, `get_meeting`, `edit_meeting`, `export_meeting`, `transcribe_meeting` and `import_audio` (see [AI agents](#ai-agents-mcp)).
+- **Save the recording as:** Export › Whole recording as M4A, WAV (for audio editors), FLAC (lossless) or, for a voice recorder's meeting, its original `.ogg` file. MP3 isn't offered: macOS has no MP3 encoder.
+- **Clean up the sound:** Clean up › **Clean up the sound** rebuilds peaks the recorder cut off (clipping), mutes a recorder's start click, softens harsh "s" sounds and breath pops, removes background noise and room sound with Apple's on-device voice isolation, filters rumble, evens out levels and brings speech to an even, podcast-like loudness (peaks stay below −1 dB). It's saved as `clean.m4a` next to the recording, which is then played, transcribed and exported. **Use the original sound** switches back; the original is never changed. Voice isolation needs macOS 13 or later (the higher-quality model, macOS 15); it can't add back detail a recording never had, such as the high frequencies the Neo's low bitrate leaves out.
+- **Voice recorder (Boya Notra Neo):** its recordings come in over Bluetooth and become meetings, transcribed like any other.
+  - **Set up once per Mac:** Meetings sidebar › **Connect a voice recorder…** (or Settings › Meetings, or "Collect recordings from Boya Notra Neo" in the palette). Turn the recorder on, unplug its USB cable (on USB it switches Bluetooth off) and close the Boya app on your phone (the Neo talks to one device at a time). The Mac lists every Neo it finds, closest first, so in an office you pick yours (hold it next to the Mac); a short test recording proves it works.
+  - **Only yours:** the Mac remembers that one recorder and leaves other Neos alone. Each Mac sets up its own.
+  - **Then:** while Ather Screenshot runs, each recording you stop on the Neo lands in Meetings within seconds. The original file is kept next to it as `recorder.ogg`. A recording the Neo offers again isn't collected twice.
+  - **Cleaner sound:** new recordings get **Clean up the sound** automatically (turn it off in Settings › Meetings).
+  - **Mic level:** if your voice sounds crunchy (clipped), lower the recorder's microphone from 24 dB to 18 dB in Settings › Meetings or the sidebar card's menu; it's set on the recorder itself, so it fixes new recordings at the source. When a recording clips, Ather Screenshot offers this once.
+  - **Control it from the Mac:** the sidebar card's menu (or "Boya Notra Neo: start / stop recording on it" in the palette) starts and stops a recording on the Neo; its red light shows it's recording, and the recording lands in Meetings when it stops. Some firmware doesn't keep recordings started over Bluetooth: if nothing arrives, the app says so, and the Record button on the device always works. Settings › Meetings also turns the Neo's own noise reduction on or off (best left off with Clean up the sound) and shows its mic level, battery and free space.
+  - **The sidebar card** shows what it's doing; its switch pauses collecting so the Boya app can connect again, and its menu checks now, sets up another recorder or forgets this one.
+  - **Limits of the device:** over Bluetooth the Neo hands over only new recordings that the Boya app hasn't synced; older ones come from the Boya app (Share › Export) through "Open audio to edit…". Its USB-C port carries no files.
+- **AI agents:** `start_meeting_recording`, `stop_meeting_recording`, `add_meeting_marker`, `list_meetings` (filters: tags, stars, source, date; sorting), `get_meeting`, `organize_meeting` (rename, star, tag, one or many), `edit_meeting`, `export_meeting`, `transcribe_meeting`, `import_audio`, `save_meeting_audio`, `clean_up_sound`, `recorder_status`, `record_on_recorder` and `collect_from_recorder` (see [AI agents](#ai-agents-mcp)).
+
+#### Meetings on Windows
+
+The same meetings, folders and `meeting.json` as on the Mac (a meeting folder copied between them opens on both), with these differences:
+
+- **Shortcuts and menus:** `Ctrl+Alt+M` starts and stops, `Ctrl+Alt+Shift+M` marks a moment. "Meetings (recordings, transcripts, audio editor)" is in the tray and the palette's Audio tab; Settings › Meetings has the options.
+- **Others' sound:** what Windows plays (loopback), from every app but Ather Screenshot, or only one program's sound (Settings › Meetings › Others' sound from, e.g. `Zoom.exe`).
+- **Calls:** noticed from Windows' own record of which apps use the microphone; only which app uses it is read, never any sound.
+- **Transcript:** Windows speech recognition on this PC, in the languages Windows has a recognizer for (English, French, German, Spanish, Japanese, Chinese and a few more). **Vietnamese isn't one of them:** a Vietnamese recording keeps its audio and says it can't be transcribed on this PC, rather than guessing in another language. Nothing is sent to a server.
+- **No summary:** Windows has no on-device model for it. A summary the Mac wrote into a shared meeting is shown.
+- **Clean up the sound** runs the same chain except voice isolation (Windows has no on-device noise removal): rebuilt peaks, the start click muted, rumble filtered, boxiness, "s" sounds and pops softened, even, podcast-like loudness.
+- **Save the recording as:** M4A, WAV, FLAC (when Windows' FLAC encoder is there, as on Windows 10 and 11) or a voice recorder's original `.ogg`.
+- **Voice recorder:** set it up in Settings › Voice recorder › **Set up**, or with "Collect recordings from Boya Notra Neo: start / stop" in the palette (which also pauses and resumes collecting; the tray shows it too). The PC needs Bluetooth. Recordings are decoded with Windows' own Opus decoder (the Web Media Extensions, preinstalled on most PCs; free in the Microsoft Store); without it, the original `recorder.ogg` is kept and the meeting says what to install. The recorder's mic level is in Settings › Voice recorder › Recorder microphone. There is no sidebar card and no switch for the Neo's own noise reduction on Windows yet.
 
 ### Bug reports
 
@@ -415,7 +445,8 @@ Commands typed in a terminal run directly. Commands from `atherscreenshot://` li
 AI agents such as Claude Code and Codex can drive Ather Screenshot through the [Model Context Protocol](https://modelcontextprotocol.io): take screenshots while they playtest, record a gameplay session and mark moments in it, look through the recording frame by frame, read on-screen text and find earlier captures. It works the same on Windows and the Mac.
 
 1. Turn on **Settings › AI agents › Allow AI agents (MCP)**, or run "Allow AI agents (MCP)" from the palette. It's off until you do.
-2. Run **"Copy AI agent setup (MCP)"** from the palette and paste what fits your agent. For Claude Code:
+2. **One click:** Settings › AI agents lists Claude, Claude Code, Codex and ChatGPT, Antigravity and Cursor (on the Mac under **Connect your AI apps**). **Connect** adds Ather Screenshot to that app's MCP config (keeping a `.ather-backup` of the file and everything else in it) and turns on Allow AI agents; restart the app to finish. **Disconnect** removes only that entry.
+   Or run **"Copy AI agent setup (MCP)"** from the palette and paste what fits your agent. For Claude Code:
    ```
    claude mcp add ather-screenshot -- "C:\Users\you\AppData\Local\Programs\AtherScreenshot\AtherScreenshot.exe" --mcp
    claude mcp add ather-screenshot -- "/Applications/Ather Screenshot.app/Contents/MacOS/AtherScreenshot" --mcp
@@ -429,7 +460,7 @@ AI agents such as Claude Code and Codex can drive Ather Screenshot through the [
    `--mcp` is a stdio MCP server that passes everything to the running app, and starts it if it isn't running. Clients that connect to a URL can use `http://127.0.0.1:47821/mcp` with the `Authorization: Bearer …` header the copied setup includes.
 3. Ask, e.g. *"Record the game window while you play the first level, mark every bug you see, then review the recording and list the bugs with timestamps."*
 
-The tools: meetings (Mac): `start_meeting_recording`, `stop_meeting_recording`, `add_meeting_marker`, `list_meetings`, `get_meeting`, `edit_meeting`, `export_meeting`, `transcribe_meeting`, `import_audio`. Screen and gallery: `get_status`, `list_windows`, `take_screenshot`, `start_recording`, `add_marker`, `pause_recording`, `stop_recording`, `get_video_frames`, `get_capture`, `read_text`, `list_captures`, `tag_capture`, `configure`, `open_in_editor`, `upload_capture`, `list_quick_prompts` (your QuickPrompts, read-only) and `run_command` (any palette command). Screenshots and recordings are saved in your captures folder and gallery as usual, with the tags and comments the agent gives them; markers are saved as review notes next to the video (`<video>.notes.json`), which the Windows video editor shows on their frames. All of it is in [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
+The tools: meetings and the voice recorder: `start_meeting_recording`, `stop_meeting_recording`, `add_meeting_marker`, `list_meetings`, `get_meeting`, `organize_meeting`, `edit_meeting`, `export_meeting`, `transcribe_meeting`, `import_audio`, `save_meeting_audio`, `clean_up_sound`, `recorder_status`, `record_on_recorder`, `collect_from_recorder`. Screen and gallery: `get_status`, `list_windows`, `take_screenshot`, `start_recording`, `add_marker`, `pause_recording`, `stop_recording`, `get_video_frames`, `get_capture`, `read_text`, `list_captures`, `tag_capture`, `configure`, `open_in_editor`, `upload_capture`, `list_quick_prompts` (your QuickPrompts, read-only) and `run_command` (any palette command). Screenshots and recordings are saved in your captures folder and gallery as usual, with the tags and comments the agent gives them; markers are saved as review notes next to the video (`<video>.notes.json`), which the Windows video editor shows on their frames. All of it is in [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
 
 **Privacy:** the server listens on 127.0.0.1 only and needs the private token in your settings folder (`agent-token`, readable only by you), so web pages and other computers can't reach it. It refuses requests from web pages even on this computer. A notification shows when an agent connects. Agents can see your screen and, through `upload_capture`, send files with the uploader you've set up, so allow only agents you trust.
 
@@ -465,7 +496,7 @@ How the Windows app differs from the Mac app:
   - On the Mac, a trigger that is also one of your macOS Text Replacements is left to macOS (it would otherwise be replaced twice); the QuickPrompts window says so, and the picker still pastes it.
   - On the Mac, triggers are ignored while an input method such as Vietnamese Telex is selected, because the keys pressed aren't the text that appears: switch to ABC/U.S. to type a trigger, or use the picker (`⌃⌥P`).
   - The Mac marks the pasted prompt as transient so clipboard managers skip it; Windows keeps it out of clipboard history. Mac full-screen apps (Safari, Xcode…) still expand; only full-screen games are skipped. Excluded apps take bundle ids or app names (`.exe` endings are ignored, so a list shared with Windows works).
-- **Meetings:** on the Mac only for now (build 0.0.2.15).
+- **Meetings:** Windows transcribes with Windows speech recognition (no Vietnamese), writes no summary, and cleans up the sound without voice isolation; see [Meetings on Windows](#meetings-on-windows).
 - **Updates:** Windows swaps the exe; the Mac swaps the app bundle, and only from the Applications folder (not from the disk image).
 
 ## Build from source

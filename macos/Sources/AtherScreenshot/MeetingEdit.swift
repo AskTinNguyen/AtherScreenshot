@@ -265,15 +265,32 @@ enum MeetingEdit {
     }
 }
 
-// MARK: - Enhance: rumble filter → compressor → even loudness (offline, on the Mac)
+// MARK: - Enhance: rumble filter → (voice isolation) → tone → compressor → limiter → even loudness (offline, on the Mac)
 
 enum Enhance {
-    static func run(_ input: URL, to output: URL) throws {
-        let file = try AVAudioFile(forReading: input)
+    private static func apple(_ subtype: OSType) -> AudioComponentDescription {
+        AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: subtype,
+                                  componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+    }
+
+    /// Apple's voice isolation (the model behind FaceTime's Voice Isolation) is on this Mac.
+    static var canIsolateVoice: Bool {
+        var d = apple(kAudioUnitSubType_AUSoundIsolation)
+        return AudioComponentFindNext(nil, &d) != nil
+    }
+
+    /// `isolateVoice` removes background noise and room sound first (the "Clean up the sound" step). Returns whether
+    /// voice isolation ran (it's skipped where the Mac doesn't have it).
+    @discardableResult
+    static func run(_ input: URL, to output: URL, isolateVoice: Bool = false) throws -> Bool {
+        // Peaks the recorder cut off (its mic level too high) are rebuilt first, so the rest doesn't sharpen the distortion.
+        let repaired = isolateVoice ? try Declip.run(input, muteStartClick: true) : nil
+        defer { if let r = repaired { try? FileManager.default.removeItem(at: r) } }
+        let file = try AVAudioFile(forReading: repaired ?? input)
         let format = file.processingFormat
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
-        let eq = AVAudioUnitEQ(numberOfBands: 2)
+        let eq = AVAudioUnitEQ(numberOfBands: 3)
         eq.bands[0].filterType = .highPass       // rumble, desk knocks, hum below speech
         eq.bands[0].frequency = 80
         eq.bands[0].bypass = false
@@ -282,20 +299,40 @@ enum Enhance {
         eq.bands[1].bandwidth = 1.5
         eq.bands[1].gain = 2
         eq.bands[1].bypass = false
-        let comp = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
-            componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_DynamicsProcessor,
-            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+        eq.bands[2].filterType = .parametric     // less boxiness from small rooms and small mics
+        eq.bands[2].frequency = 300
+        eq.bands[2].bandwidth = 1
+        eq.bands[2].gain = isolateVoice ? -2 : 0
+        eq.bands[2].bypass = !isolateVoice
+        var chain: [AVAudioNode] = [player, eq]
+        let isolating = isolateVoice && canIsolateVoice
+        if isolating {
+            let iso = AVAudioUnitEffect(audioComponentDescription: apple(kAudioUnitSubType_AUSoundIsolation))
+            if #available(macOS 15.0, *) {
+                AudioUnitSetParameter(iso.audioUnit, kAUSoundIsolationParam_SoundToIsolate, kAudioUnitScope_Global, 0,
+                                      AudioUnitParameterValue(kAUSoundIsolationSoundType_HighQualityVoice), 0)
+            }
+            // A tenth of the original under the isolated voice: it sounds like a person in a quiet room rather than
+            // processed, and hides the model's watery edges on low-bitrate recordings.
+            AudioUnitSetParameter(iso.audioUnit, kAUSoundIsolationParam_WetDryMixPercent, kAudioUnitScope_Global, 0, 90, 0)
+            chain.append(iso)
+        }
+        let comp = AVAudioUnitEffect(audioComponentDescription: apple(kAudioUnitSubType_DynamicsProcessor))
         let au = comp.audioUnit
         AudioUnitSetParameter(au, kDynamicsProcessorParam_Threshold, kAudioUnitScope_Global, 0, -26, 0)
         AudioUnitSetParameter(au, kDynamicsProcessorParam_HeadRoom, kAudioUnitScope_Global, 0, 8, 0)
         AudioUnitSetParameter(au, kDynamicsProcessorParam_AttackTime, kAudioUnitScope_Global, 0, 0.005, 0)
         AudioUnitSetParameter(au, kDynamicsProcessorParam_ReleaseTime, kAudioUnitScope_Global, 0, 0.12, 0)
-        engine.attach(player)
-        engine.attach(eq)
-        engine.attach(comp)
-        engine.connect(player, to: eq, format: format)
-        engine.connect(eq, to: comp, format: format)
-        engine.connect(comp, to: engine.mainMixerNode, format: format)
+        chain.append(comp)
+        // Catches the odd loud peak (a laugh, a clipped word) so one transient doesn't hold the whole file's loudness down.
+        let limiter = AVAudioUnitEffect(audioComponentDescription: apple(kAudioUnitSubType_PeakLimiter))
+        // A slower attack and release than the defaults (12 ms, 24 ms): it rounds peaks off instead of crunching them.
+        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.008, 0)
+        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.06, 0)
+        chain.append(limiter)
+        for n in chain { engine.attach(n) }
+        for (a, b) in zip(chain, chain.dropFirst()) { engine.connect(a, to: b, format: format) }
+        engine.connect(chain.last!, to: engine.mainMixerNode, format: format)
         try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
         try engine.start()
         player.scheduleFile(file, at: nil)
@@ -312,12 +349,14 @@ enum Enhance {
         var sumSq: Double = 0
         var count = 0
         let total = file.length
+        var tamers = (0..<Int(format.channelCount)).map { _ in VoiceTamer(rate: Float(format.sampleRate)) }
         while engine.manualRenderingSampleTime < total {
             let frames = AVAudioFrameCount(min(Int64(buf.frameCapacity), total - engine.manualRenderingSampleTime))
             let status = try engine.renderOffline(frames, to: buf)
             guard status == .success else { if status == .error { throw MeetingEdit.Failure.failed("Enhancing the audio failed.") }; continue }
             for ch in 0..<Int(buf.format.channelCount) {
                 guard let d = buf.floatChannelData?[ch] else { continue }
+                if isolateVoice, ch < tamers.count { tamers[ch].process(d, Int(buf.frameLength)) }
                 for i in 0..<Int(buf.frameLength) {
                     let v = d[i]
                     peak = max(peak, abs(v))
@@ -331,7 +370,7 @@ enum Enhance {
 
         // Pass 2: one gain for the whole file: speech at about -18 dBFS RMS, peaks never above -1 dBFS.
         let rms = count > 0 ? Float(sqrt(sumSq / Double(count))) : 0
-        let gain = rms > 0 ? min(0.126 / rms, 0.89 / max(peak, 0.0001), 8) : 1
+        let gain = rms > 0 ? min(0.126 / rms, 0.89 / max(peak, 0.0001), 16) : 1
         let reader = try AVAudioFile(forReading: tmp)
         try? FileManager.default.removeItem(at: output)
         let writer = try AVAudioFile(forWriting: output, settings: [
@@ -347,6 +386,7 @@ enum Enhance {
             }
             try writer.write(from: b2)
         }
+        return isolating
     }
 }
 
@@ -385,5 +425,187 @@ enum MeetingAgentExport {
 
     static func data(_ m: Meeting) -> Data? {
         try? JSONSerialization.data(withJSONObject: json(m), options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    }
+}
+
+// MARK: - Declip: rebuild peaks a recorder cut off
+
+/// A voice recorder with its mic level too high flattens the loudest peaks at full scale, which sounds crunchy. This
+/// redraws each flattened run as the smooth curve through the samples on either side (a cubic through two before and
+/// two after), at half level so the rebuilt peaks fit. Recordings that never reach full scale are left alone.
+enum Declip {
+    static let headroom: Float = 0.5
+
+    /// How many samples sit at the very top of the range (a sign the recorder's mic level is too high).
+    static func clippedSamples(_ url: URL) -> Int {
+        guard let f = try? AVAudioFile(forReading: url), let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 65536) else { return 0 }
+        var n = 0
+        while f.framePosition < f.length {
+            guard (try? f.read(into: buf)) != nil, buf.frameLength > 0 else { break }
+            for c in 0..<Int(f.processingFormat.channelCount) {
+                let d = buf.floatChannelData![c]
+                for i in 0..<Int(buf.frameLength) where abs(d[i]) >= 0.99 { n += 1 }
+            }
+        }
+        return n
+    }
+
+    /// Where a recorder's start click (the button press, at the very start, louder than what follows and dying away)
+    /// ends, in frames, or 0 when the recording doesn't start with one. `x` is its first half second.
+    static func startClickEnd(_ x: [Float], rate: Double) -> Int {
+        let block = max(1, Int(rate / 100))  // 10 ms
+        let levels = stride(from: 0, to: x.count - block + 1, by: block).map { s -> Float in
+            var e: Float = 0
+            for i in s..<(s + block) { e += x[i] * x[i] }
+            return 10 * log10(e / Float(block) + 1e-12)
+        }
+        guard levels.count >= 6 else { return 0 }
+        let first = levels[0...1].max()!
+        var end = 1
+        while end + 1 < min(levels.count, 40), levels[end + 1] <= levels[end] + 2 { end += 1 }  // dying away (up to 400 ms)
+        guard first - levels[end] >= 9, first > -50 else { return 0 }
+        return (end + 1) * block
+    }
+
+    /// A float copy of `input` with its clipped peaks rebuilt (and its start click muted), or nil when there's nothing
+    /// to do. The caller deletes it.
+    static func run(_ input: URL, muteStartClick: Bool = false) throws -> URL? {
+        let reader = try AVAudioFile(forReading: input)
+        let format = reader.processingFormat
+        let channels = Int(format.channelCount)
+        guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65536) else { return nil }
+        var peak: Float = 0
+        var head: [Float] = []
+        let headCount = Int(format.sampleRate / 2)
+        while reader.framePosition < reader.length {
+            try reader.read(into: buf)
+            if buf.frameLength == 0 { break }
+            if head.count < headCount { head += UnsafeBufferPointer(start: buf.floatChannelData![0], count: min(Int(buf.frameLength), headCount - head.count)) }
+            for c in 0..<channels { let d = buf.floatChannelData![c]; for i in 0..<Int(buf.frameLength) { peak = max(peak, abs(d[i])) } }
+        }
+        let clipped = peak >= 0.97
+        let muteEnd = muteStartClick ? startClickEnd(head, rate: format.sampleRate) : 0
+        guard clipped || muteEnd > 0 else { return nil }
+        let threshold = clipped ? peak * 0.99 : .infinity
+        let fade = max(1, Int(format.sampleRate / 50))  // 20 ms back in
+        var written = 0
+        reader.framePosition = 0
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("ather-declip-\(UUID().uuidString).caf")
+        let writer = try AVAudioFile(forWriting: out, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        var pending = [[Float]](repeating: [], count: channels)
+        var scanFrom = 2
+        func flush(_ count: Int) throws {
+            guard count > 0, let ob = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)) else { return }
+            ob.frameLength = AVAudioFrameCount(count)
+            for c in 0..<channels {
+                let d = ob.floatChannelData![c]
+                for i in 0..<count {
+                    let at = written + i
+                    let g: Float = at < muteEnd ? 0 : at < muteEnd + fade ? 0.5 - 0.5 * cos(Float.pi * Float(at - muteEnd) / Float(fade)) : 1
+                    d[i] = pending[c][i] * headroom * g
+                }
+                pending[c].removeFirst(count)
+            }
+            written += count
+            try writer.write(from: ob)
+        }
+        var done = false
+        while !done {
+            try reader.read(into: buf)
+            done = buf.frameLength == 0 || reader.framePosition >= reader.length
+            for c in 0..<channels { pending[c] += UnsafeBufferPointer(start: buf.floatChannelData![c], count: Int(buf.frameLength)) }
+            var stop = pending[0].count
+            for c in 0..<channels { stop = min(stop, repair(&pending[c], from: scanFrom, threshold: threshold, final: done)) }
+            if done { try flush(pending[0].count) } else { try flush(max(0, stop - 2)); scanFrom = min(2, stop) }
+        }
+        return out
+    }
+
+    /// Rebuilds the runs at or above `threshold` in `x[from...]`; returns where it stopped (a run that may continue in
+    /// the next block waits for it, unless this is the last block).
+    @discardableResult
+    static func repair(_ x: inout [Float], from: Int, threshold: Float, final: Bool) -> Int {
+        let n = x.count
+        var i = max(2, from)
+        while i < n {
+            guard abs(x[i]) >= threshold else { i += 1; continue }
+            var j = i
+            while j < n, abs(x[j]) >= threshold { j += 1 }
+            if j + 2 > n {
+                if final { return n }
+                return i  // its far side isn't here yet
+            }
+            if j - i <= 240 {  // up to 5 ms: longer runs aren't a clipped peak
+                let a = Float(i - 2), b = Float(i - 1), c = Float(j), d = Float(j + 1)
+                let ya = x[i - 2], yb = x[i - 1], yc = x[j], yd = x[j + 1]
+                for k in i..<j {
+                    let t = Float(k)
+                    let f = ya * (t - b) * (t - c) * (t - d) / ((a - b) * (a - c) * (a - d))
+                          + yb * (t - a) * (t - c) * (t - d) / ((b - a) * (b - c) * (b - d))
+                          + yc * (t - a) * (t - b) * (t - d) / ((c - a) * (c - b) * (c - d))
+                          + yd * (t - a) * (t - b) * (t - c) / ((d - a) * (d - b) * (d - c))
+                    if (f > 0) == (x[k] > 0), abs(f) > abs(x[k]) { x[k] = max(-1 / headroom, min(1 / headroom, f)) }
+                }
+            }
+            i = j
+        }
+        return n
+    }
+}
+
+// MARK: - Voice tamer: softens harsh "s" sounds and breath pops (for "Clean up the sound")
+
+/// Split-band dynamics, sample by sample: when the "s" band (around 6 kHz) or the pop band (below 150 Hz) suddenly
+/// carries most of the sound, that band is turned down for that moment. Ordinary speech is left alone.
+struct VoiceTamer {
+    private struct Biquad {
+        var b0: Float = 1, b1: Float = 0, b2: Float = 0, a1: Float = 0, a2: Float = 0
+        var x1: Float = 0, x2: Float = 0, y1: Float = 0, y2: Float = 0
+        mutating func run(_ x: Float) -> Float {
+            let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1; x1 = x; y2 = y1; y1 = y
+            return y
+        }
+        // RBJ cookbook filters.
+        static func bandPass(_ f: Float, q: Float, rate: Float) -> Biquad {
+            let w = 2 * Float.pi * f / rate, alpha = sin(w) / (2 * q), a0 = 1 + alpha
+            return Biquad(b0: alpha / a0, b1: 0, b2: -alpha / a0, a1: -2 * cos(w) / a0, a2: (1 - alpha) / a0)
+        }
+        static func lowPass(_ f: Float, q: Float, rate: Float) -> Biquad {
+            let w = 2 * Float.pi * f / rate, alpha = sin(w) / (2 * q), a0 = 1 + alpha, c = cos(w)
+            return Biquad(b0: (1 - c) / 2 / a0, b1: (1 - c) / a0, b2: (1 - c) / 2 / a0, a1: -2 * c / a0, a2: (1 - alpha) / a0)
+        }
+    }
+
+    private var ess: Biquad, pop: Biquad
+    private var envAll: Float = 0, envEss: Float = 0, envPop: Float = 0
+    private let attack: Float, release: Float
+    private(set) var tamedEss = 0, tamedPops = 0  // samples turned down, for tests
+
+    init(rate: Float) {
+        ess = .bandPass(min(6000, rate * 0.4), q: 1.2, rate: rate)
+        pop = .lowPass(150, q: 0.7, rate: rate)
+        attack = 1 - exp(-1 / (0.001 * rate))
+        release = 1 - exp(-1 / (0.06 * rate))
+    }
+
+    private func follow(_ env: Float, _ v: Float) -> Float { env + (v > env ? attack : release) * (v - env) }
+
+    mutating func process(_ d: UnsafeMutablePointer<Float>, _ n: Int) {
+        for i in 0..<n {
+            let x = d[i]
+            let s = ess.run(x), p = pop.run(x)
+            envAll = follow(envAll, abs(x)); envEss = follow(envEss, abs(s)); envPop = follow(envPop, abs(p))
+            var y = x
+            if envAll > 1e-4 {
+                if envEss > 0.45 * envAll {  // a sibilant: bring the band down to about 45 % of the whole, never below 35 %
+                    y -= s * (1 - max(0.35, 0.45 * envAll / envEss)); tamedEss += 1
+                }
+                if envPop > 0.8 * envAll, envPop > 0.02 {  // a breath pop: mostly sub-150 Hz, and loud
+                    y -= p * (1 - max(0.25, 0.5 * envAll / envPop)); tamedPops += 1
+                }
+            }
+            d[i] = y
+        }
     }
 }

@@ -486,6 +486,8 @@ final class MeetingRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptu
 
     // meeting.m4a from the meeting's tracks, written beside it first so a cut-off mix never leaves a broken file.
     static func mixTracks(_ m: Meeting) async throws {
+        MeetingStore.useFolder(m.id, true)   // a rename meanwhile keeps the folder where it is
+        defer { MeetingStore.useFolder(m.id, false) }
         let tmp = m.folder.appendingPathComponent(".mixing.m4a")
         defer { try? FileManager.default.removeItem(at: tmp) }
         try await mix(m.tracks.map(m.trackURL).filter { FileManager.default.fileExists(atPath: $0.path) }, to: tmp)

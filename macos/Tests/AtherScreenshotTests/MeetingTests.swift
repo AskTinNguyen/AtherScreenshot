@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import XCTest
 @testable import AtherScreenshot
 
@@ -294,6 +295,38 @@ final class MeetingEditTests: XCTestCase {
         XCTAssertEqual(MeetingStore.read(a.folder)?.notes, "typed in A")
     }
 
+    /// Opening a short meeting while a longer one is on screen (the voice recorder's "Open the recording") must not
+    /// read past the end of the new, shorter word list while the transcript redraws.
+    @MainActor
+    func testSwitchingToAShorterMeetingRedrawsSafely() throws {
+        _ = NSApplication.shared
+        let store = MeetingStore()
+        store.loadIfNeeded()
+        var long = MeetingTests.sampleMeeting(folder: store.root.appendingPathComponent("long-\(UUID().uuidString)"))
+        long.title = "Long"
+        var short = Meeting()
+        short.title = "Short"
+        short.transcript = .done
+        short.duration = 2
+        short.lines = MeetingTranscript.lines(MeetingTests.words("Hi.", from: 0), speaker: .me)
+        short.folder = store.root.appendingPathComponent("short-\(UUID().uuidString)")
+        store.save(long); store.save(short)
+        defer { try? FileManager.default.removeItem(at: long.folder); try? FileManager.default.removeItem(at: short.folder) }
+        let model = MeetingsModel(store: store)
+        model.peaksProvider = { _ in [] }
+        model.selectedID = long.id
+        let w = MeetingsWindow(model: model, register: false)
+        w.window.setContentSize(NSSize(width: 1000, height: 700))
+        w.window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertGreaterThan(model.words.count, 10)
+        model.selectedID = short.id
+        w.window.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertEqual(model.words.map(\.word.text), ["Hi."])
+        w.window.orderOut(nil)
+    }
+
     @MainActor
     func testUnmixedMeetingPlaysItsTrackAndIsMixedAtLaunch() async throws {
         let store = MeetingStore.shared
@@ -378,5 +411,21 @@ final class MeetingSpeechLiveTests: XCTestCase {
         XCTAssertGreaterThan(r.words.last?.end ?? 0, 3)
         let lines = MeetingTranscript.lines(r.words, speaker: .others)
         XCTAssertFalse(lines.isEmpty)
+    }
+}
+
+// Any language on a real recording (run by hand): ATHER_SPEECH_FILE=<audio> ATHER_SPEECH_LANG=vi-VN xcrun swift test --filter SpeechLanguageLiveTests
+final class SpeechLanguageLiveTests: XCTestCase {
+    func testTranscribeInLanguage() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["ATHER_SPEECH_FILE"] else { throw XCTSkip("set ATHER_SPEECH_FILE") }
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("speech-\(UUID().uuidString).\((path as NSString).pathExtension)")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let r = try await MeetingSpeech.transcribe(copy, language: env["ATHER_SPEECH_LANG"] ?? "")
+        print("ENGINE:", r.engine, "LOCALE:", r.locale, "WORDS:", r.words.count)
+        print("TEXT:", r.words.map(\.text).joined(separator: " ").prefix(600))
+        XCTAssertFalse(r.words.isEmpty)
+        XCTAssertTrue(zip(r.words, r.words.dropFirst()).allSatisfy { $0.start <= $1.start + 0.01 }, "words in time order")
     }
 }

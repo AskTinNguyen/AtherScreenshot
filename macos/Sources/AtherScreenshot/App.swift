@@ -141,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         QuickPromptsMac.shared.start()
         MeetingDetector.shared.apply()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MeetingPipeline.shared.resumePending() }
+        if !Settings.underTests { NeoCollector.shared.restore() }
 
         if afterUpdate {
             Toast.shared.show("Updated to Ather Screenshot \(AppDelegate.version)", "Your settings, captures and gallery are just as you left them.", ms: 6000)
@@ -157,7 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { Palette.shared.show(paletteItems()) }
+        if !flag { Palette.shared.show(paletteItems(), tabs: Area.tabs.map(\.title), recentTab: Area.recent.tab) }
         return false
     }
 
@@ -409,16 +410,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func paletteItems() -> [PaletteItem] {
-        var items: [PaletteItem] = kCmds.filter { $0.cmd != .palette }.compactMap { d in
-            if (d.cmd == .stopRecording || d.cmd == .pauseRecording) && !Recorder.isActive { return nil }
+        let neoRecording = MainActor.assumeIsolated { NeoCollector.shared.recordingSince != nil }
+        let now = LauncherContext(recording: Recorder.isActive, meeting: MeetingRecorder.isActive, neoRecording: neoRecording)
+        let defs = kCmds.filter { $0.cmd != .palette }.sorted { Area.rank($0.cmd) < Area.rank($1.cmd) }
+        var items: [PaletteItem] = defs.compactMap { d in
+            let live = d.cmd.liveness(now)
+            if live == .hidden { return nil }
             return PaletteItem(id: d.cmd.rawValue, title: d.title, keywords: d.keywords, icon: d.icon, hint: Hotkey.display(s.hotkey(d.cmd)),
-                               toggled: toggleState(d.cmd)) { [weak self] in self?.execute(d.cmd) }
+                               toggled: toggleState(d.cmd), tab: Area.of(d.cmd).tab, pinned: live == .pinned) { [weak self] in self?.execute(d.cmd) }
         }
+        // The Recent tab: newest captures and recordings, each with its own id so ranking tells them apart.
+        let recent = Area.recent.tab
         for u in Output.listCaptures().prefix(5) {
-            items.append(PaletteItem(id: "recent", title: "Open recent: \(u.lastPathComponent)", keywords: "recent last history file", icon: "clock",
-                                     hint: Library.dateFormat.string(from: (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date())) {
+            let video = ["mp4", "mov", "gif"].contains(u.pathExtension.lowercased())
+            items.append(PaletteItem(id: "recent:" + u.lastPathComponent, title: u.lastPathComponent, keywords: "recent last history file capture open",
+                                     icon: video ? "film" : "photo",
+                                     hint: Library.dateFormat.string(from: (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()),
+                                     tab: recent) {
                 if u.pathExtension.lowercased() == "gif" { Output.open(u) } else { self.openToEdit(u) }
             })
+        }
+        for m in MeetingStore.shared.meetings.sorted(by: { $0.created > $1.created }).prefix(3) {
+            items.append(PaletteItem(id: "meeting:" + m.id.uuidString, title: m.title, keywords: "recent recording meeting audio transcript " + m.tags.joined(separator: " "),
+                                     icon: m.source.icon, hint: Library.dateFormat.string(from: m.created) + "  ·  " + MeetingFormat.clock(m.duration),
+                                     tab: recent) { MeetingsWindow.show(select: m.id) })
         }
         return items
     }
@@ -437,7 +452,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Overlay.active?.finish(nil)
         }
         switch c {
-        case .palette: Palette.shared.show(paletteItems())
+        case .palette: Palette.shared.show(paletteItems(), tabs: Area.tabs.map(\.title), recentTab: Area.recent.tab)
         case .region: captureRegion(after ?? .normal)
         case .regionEdit: captureRegion(.edit)
         case .regionPin: captureRegion(.pin)
@@ -468,6 +483,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .pauseMeeting: MeetingRecorder.current?.togglePause()
         case .meetings: MeetingsWindow.show()
         case .openAudio: MeetingsWindow.openAudio()
+        case .collectRecorder: MainActor.assumeIsolated { NeoCollector.shared.toggle() }
+        case .recordOnRecorder: MainActor.assumeIsolated { NeoCollector.shared.toggleRecording() }
         case .copyLastBug: BugReports.shared.copyLast(to: .general)
         case .openBugsFolder: BugReports.shared.openFolder()
         case .checkUpdates: UpdateController.shared.check(manual: true)
