@@ -40,3 +40,31 @@ Each entry says what I chose, why, and how to change it. The spec is [prompt.md]
 
 **D6. The palette's Recent tab lists the 3 newest meetings.** Until the Meetings window lands (milestone 5) a meeting row
 opens the meeting's folder.
+
+## Meeting recorder (milestone 3)
+
+**D7. Meeting settings live in settings.ini under `[Meetings]`, with the Mac's key names.**
+- **What:** `MeetingSystemAudio`, `MeetingMicrophone`, `MeetingApp`, `MeetingMicDevice`, `MeetingTranscribe`,
+  `MeetingConsentShown`, `MeetingHUDOrigin`, with the Mac's defaults (both sources on, every app, the default microphone,
+  transcribe on). `1`/`0` for on/off, as every other Windows setting.
+
+**D8. "Others' sound from" holds an exe name on Windows (`Zoom.exe`), where the Mac holds a bundle id.**
+- **Why:** Windows has no bundle ids; the exe name is what stays the same between runs. The setting isn't shared between
+  machines, so the two spellings never meet.
+- **How:** one app's sound is that process tree's (WASAPI process loopback, Windows 10 2004 and later: Zoom, Teams and
+  browsers run several processes). Every app's sound is every process but this one, like the Mac's
+  `excludesCurrentProcessAudio`, so toasts and playback in Ather never land in the meeting. On Windows older than 2004
+  "all apps" falls back to the speakers' loopback (Ather's own sounds included) and one app's sound isn't offered.
+
+**D9. A lost device is replaced, not dropped.** A disconnected microphone switches to the default one, as on the Mac.
+When the speakers change (headphones plugged in), loopback follows the new default instead of stopping "others" (the
+Mac stops them): on Windows that's the common case mid-call, not a failure.
+
+**D10. The bar's position is stored as `{x, y}` in Windows screen pixels** (top-left corner). Same key as the Mac, its
+own coordinates; a position no longer on any screen is ignored.
+
+**D11. Marking a moment flashes the flag; it plays no sound.** The Mac plays a soft "Tink". The quieter choice: a sound
+in the middle of a call is heard by you only, but it's still a distraction, and the bar already shows the count.
+
+**D12. Two tracks on one clock.** Each track is padded with silence up to the recording clock every 10 ms (loopback sends
+nothing at all while nobody talks), the same way screen recordings keep sound in step. Paused time is left out of both.

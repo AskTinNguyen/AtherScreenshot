@@ -38,6 +38,7 @@ using std::min;
 #include "upload.h"
 #include "output.h"
 #include "overlay.h"
+#include "meeting_recorder.h"
 #include "meeting_store.h"
 #include "palette.h"
 #include "pin.h"
@@ -125,6 +126,9 @@ enum Cmd : int {
     CmdNewQuickPrompt,
     CmdNewQuickPromptFromClipboard,
     CmdToggleQuickPrompts,
+    CmdRecordMeeting,
+    CmdMarkMeeting,
+    CmdPauseMeeting,
     CmdInstallUpdate,  // tray and notification only: never from a link or the command line
     CmdExit,
     CmdRecentBase = 1000,
@@ -150,6 +154,9 @@ const CmdDef kCmds[] = {
     {CmdStopRecording, L"StopRecording", L"Stop recording", L"finish end save video gif", 0xE71A, L"", false},
     {CmdRecordWindow, L"RecordWindow", L"Record a window (follows it)", L"video mp4 app track follow", 0xE8A7, L"", true},
     {CmdPauseRecording, L"PauseRecording", L"Pause / resume recording", L"break hold continue", 0xE769, L"", false},
+    {CmdRecordMeeting, L"RecordMeeting", L"Record meeting audio: start / stop", L"meeting call zoom teams meet slack audio sound voice podcast transcript notes minutes record", 0xE720, L"Ctrl+Alt+M", false},
+    {CmdMarkMeeting, L"MarkMeetingMoment", L"Mark this moment in the meeting", L"meeting marker flag bookmark important highlight", 0xE7C1, L"Ctrl+Alt+Shift+M", false},
+    {CmdPauseMeeting, L"PauseMeeting", L"Pause / resume meeting recording", L"meeting break hold continue audio", 0xE769, L"", false},
     {CmdBugReport, L"BugReport", L"Bug report: start / stop", L"bug issue playtest report voice clip logs game qa", 0xEBE8, L"Ctrl+Alt+B", true},
     {CmdCopyLastBug, L"CopyLastBugReport", L"Copy last bug report", L"bug clipboard paste slack files clip logs", 0xE8C8, L"", false},
     {CmdOpenBugsFolder, L"OpenBugReportsFolder", L"Open bug reports folder", L"bug explorer directory files bundles", 0xE838, L"", false},
@@ -233,6 +240,7 @@ std::vector<std::wstring> g_mru;  // palette keys, most recently run first ([Pal
 std::vector<std::wstring> g_recents;
 std::vector<std::wstring> g_recentMeetings;  // ids, for the Recent tab's meeting rows
 void OpenMeeting(const std::wstring& id);
+void OpenSettings();
 
 void Execute(int id, bool deferCapture, bool untrusted = false);
 void ApplyAgents();
@@ -510,7 +518,12 @@ void ApplyEditorDefaults() {
     SetFileNameTemplate(g_settings.fileNameTemplate);
     Library::Shared().SetFolder(g_settings.CapturesFolder());
     Library::Shared().SetAutoTag(g_settings.autoTag);
-    if (MeetingStore::Shared().Root() != g_settings.CapturesFolder() + L"\\Meetings") MeetingStore::Shared().SetCapturesFolder(g_settings.CapturesFolder());
+    SetMeetingHooks({&g_settings, [] { UpdateTrayTip(); }, [](const std::wstring& id) { OpenMeeting(id); }, nullptr, [] { OpenSettings(); },
+                     [](const wchar_t* key) { return g_settings.Hotkey(key); }});
+    if (MeetingStore::Shared().Root() != g_settings.CapturesFolder() + L"\\Meetings") {
+        MeetingStore::Shared().SetCapturesFolder(g_settings.CapturesFolder());
+        RetryMeetingMixes();
+    }
     ApplyAgents();  // start or stop the MCP server to match
     ApplyQuickPrompts();
     ConfigureBugReports({g_settings.CapturesFolder(), g_settings.bugVoice, g_settings.bugLogPaths, g_settings.bugPreRollSeconds,
@@ -907,7 +920,7 @@ const std::vector<std::pair<Area, std::vector<int>>>& Layout() {
         {Area::Record, {CmdRecordVideo, CmdRecordGif, CmdRecordWindow, CmdStopRecording, CmdPauseRecording, CmdBugReport,
                         CmdCopyLastBug, CmdOpenBugsFolder, CmdToggleSystemAudio, CmdToggleMic, CmdToggleClicks, CmdToggleKeys,
                         CmdToggleGamepad}},
-        {Area::Audio, {}},
+        {Area::Audio, {CmdRecordMeeting, CmdMarkMeeting, CmdPauseMeeting}},
         {Area::Prompts, {CmdInsertQuickPrompt, CmdOpenQuickPrompts, CmdNewQuickPrompt, CmdNewQuickPromptFromClipboard,
                          CmdToggleQuickPrompts, CmdToggleAgents, CmdCopyAgentSetup}},
         {Area::App, {CmdEditSettings, CmdReloadSettings, CmdCheckUpdates, CmdToggleStartup, CmdAbout, CmdExit, CmdPalette}},
@@ -929,6 +942,9 @@ Liveness LivenessOf(int id, const LauncherContext& c) {
     switch (id) {
         case CmdStopRecording:
         case CmdPauseRecording: return c.recording ? Liveness::Pinned : Liveness::Hidden;
+        case CmdMarkMeeting:
+        case CmdPauseMeeting: return c.meeting ? Liveness::Pinned : Liveness::Hidden;
+        case CmdRecordMeeting: return c.meeting ? Liveness::Pinned : Liveness::Normal;
         default: return Liveness::Normal;
     }
 }
@@ -936,6 +952,7 @@ Liveness LivenessOf(int id, const LauncherContext& c) {
 LauncherContext NowRunning() {
     LauncherContext c;
     c.recording = IsRecording();
+    c.meeting = MeetingRecording();
     return c;
 }
 
@@ -1159,6 +1176,22 @@ void Execute(int id, bool deferCapture, bool untrusted) {
         case CmdPauseRecording:
             if (IsRecording()) TogglePauseRecording();
             else Notify(L"Not recording");
+            break;
+        case CmdRecordMeeting:
+            if (MeetingRecorderActive()) {
+                StopMeetingRecording();
+            } else {
+                std::wstring err;
+                if (!StartMeetingRecording(MeetingRecordOptions::FromSettings(g_settings), &err) && !err.empty() && err != L"Nothing to record.")
+                    Notify(L"Meeting recording failed", err);
+            }
+            break;
+        case CmdMarkMeeting:
+            if (!MarkMeetingMoment()) Notify(L"Not recording a meeting", L"Start one with " + g_settings.Hotkey(L"RecordMeeting") + L".");
+            break;
+        case CmdPauseMeeting:
+            if (MeetingRecording()) ToggleMeetingPause();
+            else Notify(L"Not recording a meeting");
             break;
         case CmdRuler: StartRuler(); break;
         case CmdRegionRedact: StartRegion(After::Redact); break;
@@ -1457,7 +1490,7 @@ CliRequest ParseCli(const std::vector<std::wstring>& args) {
         {L"scroll", CmdScrolling},    {L"scrolling", CmdScrolling},   {L"ruler", CmdRuler},
         {L"upload", CmdUploadLast},   {L"edit", CmdEditLast},         {L"pin", CmdPinLast},
         {L"open", CmdOpenLast},       {L"folder", CmdOpenFolder},     {L"quit", CmdExit},
-        {L"exit", CmdExit},
+        {L"exit", CmdExit},           {L"meeting", CmdRecordMeeting}, {L"mark", CmdMarkMeeting},
     };
     for (size_t i = 0; i < args.size(); ++i) {
         std::wstring a = LowerStr(args[i]);
@@ -1672,7 +1705,7 @@ int RunAgentBridge() {
 
 std::wstring TrayTip() {  // says when the microphone is open for "bug start"
     return std::wstring(kProductName) + L"\nCommands: " + g_settings.Hotkey(L"CommandPalette") +
-           (BugVoiceListening() ? L"\nListening for “bug start”" : L"");
+           (BugVoiceListening() ? L"\nListening for “bug start”" : L"") + (MeetingRecorderActive() ? L"\nRecording a meeting" : L"");
 }
 
 void UpdateTrayTip() {
@@ -2005,7 +2038,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     auto pump = [&] {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
     };
-    for (ULONGLONG end = GetTickCount64() + 20000; RecorderBusy() && GetTickCount64() < end;) {
+    StopMeetingRecording();  // saved, not lost: the mix is redone at the next launch if it's cut off
+    for (ULONGLONG end = GetTickCount64() + 20000; (RecorderBusy() || MeetingRecorderActive()) && GetTickCount64() < end;) {
         pump();
         Sleep(10);
     }
@@ -2425,4 +2459,53 @@ ATHER_TEST(palette_recent_tab_lists_the_newest_meetings) {
         }
     CHECK((titles == std::vector<std::wstring>{L"Meeting 3", L"Meeting 2", L"Meeting 1"}));
     store.SetCapturesFolder(before.size() > 9 ? before.substr(0, before.size() - 9) : test::TempDir());
+}
+
+ATHER_TEST(palette_meeting_commands_live_on_the_audio_tab) {
+    const PaletteModel m = MainModel({});
+    const auto audio = RowKeys(m, L"", Area::Audio);
+    CHECK(!audio.empty() && audio[0] == KeyOf(CmdRecordMeeting));
+    for (const auto& it : m.items) CHECK(it.id != CmdMarkMeeting && it.id != CmdPauseMeeting && !it.pinned);  // nothing to mark yet
+    // While a meeting records, Stop, Mark and Pause are on top of every tab, once.
+    const PaletteModel rec = MainModel({.meeting = true});
+    for (int t = 0; t < kAreaTabs; ++t) {
+        const auto k = RowKeys(rec, L"", (Area)t);
+        CHECK(k.size() >= 3);
+        for (int id : {CmdRecordMeeting, CmdMarkMeeting, CmdPauseMeeting}) {
+            CHECK(std::find(k.begin(), k.begin() + 3, KeyOf(id)) != k.begin() + 3);
+            CHECK_EQ(std::count(k.begin(), k.end(), KeyOf(id)), 1);
+        }
+    }
+    CHECK(RowKeys(m, L"zoom call", Area::Capture).front() == KeyOf(CmdRecordMeeting));
+    CHECK(FindCmd(CmdRecordMeeting)->defaultHotkey == std::wstring(L"Ctrl+Alt+M"));
+    CHECK(FindCmd(CmdMarkMeeting)->defaultHotkey == std::wstring(L"Ctrl+Alt+Shift+M"));
+    CHECK_EQ(ParseCli({L"meeting"}).cmd, (int)CmdRecordMeeting);
+    CHECK_EQ(ParseCli({L"mark"}).cmd, (int)CmdMarkMeeting);
+}
+
+ATHER_TEST(meeting_settings_rows) {
+    Settings s;
+    s.Load(HotkeyDefs());
+    const MeetingRecordOptions o = MeetingRecordOptions::FromSettings(s);
+    CHECK(o.others && o.you && o.app.empty() && o.micId.empty() && o.transcribe);  // the Mac's defaults
+    s.WriteBool(L"Meetings", L"MeetingMicrophone", false);
+    s.WriteString(L"Meetings", L"MeetingApp", L"Zoom.exe");
+    const MeetingRecordOptions o2 = MeetingRecordOptions::FromSettings(s);
+    CHECK(!o2.you && o2.app == L"Zoom.exe");
+    SettingsUiHost h;
+    h.settings = &s;
+    for (const auto& c : kCmds) h.hotkeys.push_back({c.key, c.title, c.defaultHotkey});
+    std::vector<std::wstring> shown;
+    const BitmapPtr img = SettingsSnapshot(h, L"meeting", &shown);
+    CHECK(img);
+    for (const wchar_t* row : {L"Meetings", L"Record everyone else (system audio)", L"Others' sound from", L"Record me (microphone)", L"Microphone",
+                               L"Record meeting audio: start / stop", L"Mark this moment in the meeting"})
+        CHECK(std::find(shown.begin(), shown.end(), row) != shown.end());
+    wchar_t out[MAX_PATH];
+    if (img && GetEnvironmentVariableW(L"ATHER_TEST_OUT", out, MAX_PATH)) {
+        SHCreateDirectoryExW(nullptr, out, nullptr);
+        CHECK(SavePng(*img, std::wstring(out) + L"\\settings-meetings.png"));
+    }
+    s.WriteBool(L"Meetings", L"MeetingMicrophone", true);
+    s.WriteString(L"Meetings", L"MeetingApp", L"");
 }

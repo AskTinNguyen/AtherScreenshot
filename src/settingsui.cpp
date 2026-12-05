@@ -9,6 +9,7 @@
 #include <cwctype>
 
 #include "logo.h"
+#include "meeting_recorder.h"
 #include "output.h"
 #include "settings.h"
 #include "toast.h"
@@ -183,6 +184,18 @@ void Window::Build() {
     }
     add(Kind::Number, L"Recording", L"GamepadOpacity", L"Controller opacity", L"Percent: lower lets the video show through", L"100", 10, 100);
     add(Kind::Toggle, L"Recording", L"GpuCapture", L"GPU capture", L"Windows.Graphics.Capture; off = classic GDI", L"1");
+
+    header(L"Meetings");
+    add(Kind::Toggle, L"Meetings", L"MeetingSystemAudio", L"Record everyone else (system audio)", L"What you hear in the call, from every app but this one", L"1");
+    {
+        Row* r = add(Kind::Choice, L"Meetings", L"MeetingApp", L"Others' sound from", L"Only this app's sound (Zoom, Teams, a browser…)", L"");
+        r->choices = MeetingAppChoices(host.settings->Raw(L"Meetings", L"MeetingApp", L""));
+    }
+    add(Kind::Toggle, L"Meetings", L"MeetingMicrophone", L"Record me (microphone)", L"Your voice, on its own track", L"1");
+    {
+        Row* r = add(Kind::Choice, L"Meetings", L"MeetingMicDevice", L"Microphone", L"Headset, webcam or USB microphone", L"");
+        r->choices = MeetingMicrophones(host.settings->Raw(L"Meetings", L"MeetingMicDevice", L""));
+    }
 
     header(L"Bug reports");
     add(Kind::Toggle, L"Bugs", L"VoiceCommands", L"Listen for “bug start” / “bug stop”",
