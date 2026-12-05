@@ -37,6 +37,20 @@ public:
     // To the Recycle Bin, so it can be put back.
     bool Delete(const std::wstring& id);
     std::vector<Meeting> Search(const std::wstring& query) const;
+
+    // The audio gallery's labels (each change saves meeting.json, so they move with the folder).
+    std::vector<std::pair<std::wstring, int>> AllTags() const;
+    void SetRating(int rating, const std::vector<std::wstring>& ids);
+    // Star (1 star) when any isn't starred yet, else clear the stars of all.
+    void ToggleStar(const std::vector<std::wstring>& ids);
+    // A tag already used elsewhere keeps the spelling it has there.
+    void AddTags(const std::vector<std::wstring>& tags, const std::vector<std::wstring>& ids);
+    void RemoveTag(const std::wstring& tag, const std::vector<std::wstring>& ids);
+    // On every meeting that has it (merging into an existing tag of that name).
+    void RenameTag(const std::wstring& from, const std::wstring& to);
+    void DeleteTag(const std::wstring& tag);
+    // Renames each from a template (audio_library::Renamed), in the order given. Returns how many changed.
+    int BatchRename(const std::vector<std::wstring>& ids, const std::wstring& tmpl);
     static bool Export(const Meeting& m, MeetingExportKind kind, bool edited, const std::wstring& path);
 
     // Meetings being transcribed or summarized (the UI shows it; renames keep the folder).

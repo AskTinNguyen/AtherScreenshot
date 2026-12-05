@@ -9,9 +9,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
+#include <set>
 #include <thread>
 
+#include "audio_library.h"
 #include "meeting_audio.h"
 #include "meeting_store.h"
 #include "meeting_transcribe.h"
@@ -34,14 +37,15 @@ constexpr UINT_PTR kTickTimer = 1, kNotesTimer = 2, kBusyTimer = 3;
 constexpr COLORREF kCutText = RGB(98, 98, 92), kDim = RGB(70, 70, 66);
 
 // DIP sizes.
-constexpr int kSidebar = 280, kRowH = 58, kHeaderH = 84, kWaveH = 84, kTransportH = 48, kTabsH = 38, kToolbarH = 40, kStatusH = 28,
+constexpr int kSidebar = 280, kRowH = 58, kHeaderH = 98, kWaveH = 84, kTransportH = 48, kTabsH = 38, kToolbarH = 40, kStatusH = 28,
               kPad = 22;
 
 MeetingsWindowHost g_host;
 
 enum class Hit {
     None, Row, OpenAudio, Record, Title, Export, More, Wave, Back, Play, Forward, PlayEdit, Trim, TabTranscript, TabNotes, CleanUp, Cut,
-    Undo, Redo, Word, LineHead, Transcribe
+    Undo, Redo, Word, LineHead, Transcribe, Filter, Sort, Chip, ClearFilters, Gallery, Card, Star, AddTag, TagPill, PickedTag, PickedRate,
+    PickedRename
 };
 
 struct Hot {
@@ -75,11 +79,19 @@ public:
     HBRUSH raisedBrush = nullptr, bgBrush = nullptr;
     float s = 1;
     HFONT fUi = nullptr, fSmall = nullptr, fBold = nullptr, fTitle = nullptr, fIcon = nullptr, fHead = nullptr, fBig = nullptr;
+    HFONT iconBig_ = nullptr, iconSmall_ = nullptr;
     bool snapshot = false;
 
     MeetingsEditor ed;
     std::vector<Meeting> list;
-    std::wstring selected, query;
+    std::wstring selected;
+    AudioFilter filter;
+    AudioSort sort = AudioSort::Newest;
+    AudioPicker picker;
+    bool gallery = false;
+    int galleryScroll = 0, galleryH = 0;
+    std::map<std::wstring, std::vector<float>> cardPeaks;  // by audio path
+    std::set<std::wstring> cardLoading;
     int listScroll = 0, textScroll = 0;
     MeetingsTab tab = MeetingsTab::Transcript;
     std::unique_ptr<VideoPlayer> player;
@@ -100,8 +112,9 @@ public:
     int S(int v) const { return Px(s, v); }
 
     void Fonts() {
-        for (HFONT f : {fUi, fSmall, fBold, fTitle, fIcon, fHead, fBig})
+        for (HFONT f : {fUi, fSmall, fBold, fTitle, fIcon, fHead, fBig, iconBig_, iconSmall_})
             if (f) DeleteObject(f);
+        iconBig_ = iconSmall_ = nullptr;
         fUi = MakeFont(S(14));
         fSmall = MakeFont(S(12));
         fBold = MakeFont(S(13), FW_SEMIBOLD);
@@ -115,9 +128,9 @@ public:
     }
 
     void FreeFonts() {
-        for (HFONT f : {fUi, fSmall, fBold, fTitle, fIcon, fHead, fBig})
+        for (HFONT f : {fUi, fSmall, fBold, fTitle, fIcon, fHead, fBig, iconBig_, iconSmall_})
             if (f) DeleteObject(f);
-        fUi = fSmall = fBold = fTitle = fIcon = fHead = fBig = nullptr;
+        fUi = fSmall = fBold = fTitle = fIcon = fHead = fBig = iconBig_ = iconSmall_ = nullptr;
     }
 
     const Meeting* Open() const { return ed.Current() ? &*ed.Current() : nullptr; }
@@ -131,7 +144,40 @@ public:
 
     void RecomputeList() {
         auto& store = MeetingStore::Shared();
-        list = TrimText(query).empty() ? store.All() : store.Search(query);
+        list = audio_library::Apply(store.All(), filter, sort, NowSeconds());
+    }
+
+    // Where the list starts: under the search bar, the filter chips and the two rows above it.
+    int ListTop() const { return S(filter.HasConstraints() ? 158 : 132); }
+
+    void SetFilter(const AudioFilter& f) {
+        filter = f;
+        listScroll = galleryScroll = 0;
+        RecomputeList();
+        Layout();
+    }
+
+    void SetSort(AudioSort to) {
+        sort = to;
+        WritePrivateProfileStringW(L"View", L"AudioGallerySort", AudioSortKey(to), (SupportFolder() + L"\\meetings.ini").c_str());
+        RecomputeList();
+        Invalidate();
+    }
+
+    void SetGallery(bool on) {
+        gallery = on;
+        WritePrivateProfileStringW(L"View", L"AudioGalleryOpen", on ? L"1" : L"0", (SupportFolder() + L"\\meetings.ini").c_str());
+        Layout();
+    }
+
+    std::vector<std::wstring> Targets() const { return picker.Targets(list); }
+
+    // A click in the list or the gallery: plain picks (and opens) one, Ctrl adds or removes, Shift picks the run.
+    void Pick(const std::wstring& id, bool ctrl, bool shift) {
+        picker.open = selected;
+        picker.Pick(list, id, ctrl, shift);
+        if (!picker.open.empty() && picker.open != selected) Select(picker.open);
+        Invalidate();
     }
 
     void Select(const std::wstring& id) {
@@ -139,6 +185,8 @@ public:
         selected = id;
         ed.Load(id.empty() ? std::nullopt : MeetingStore::Shared().Find(id));
         if (!ed.Open()) selected.clear();
+        picker.open = selected;
+        if (!selected.empty() && !picker.picked.count(selected)) picker.picked = {selected};
         time = 0;
         textScroll = 0;
         ed.status.clear();
@@ -154,7 +202,7 @@ public:
         if (!hwnd) return;
         RECT rc;
         GetClientRect(hwnd, &rc);
-        const int top = S(96), h = RectH(rc) - top;
+        const int top = ListTop(), h = RectH(rc) - top;
         for (size_t i = 0; i < list.size(); ++i)
             if (list[i].id == id) {
                 const int y = (int)i * S(kRowH);
@@ -528,22 +576,262 @@ public:
         if (id) CleanUp(id == 1 || id == 4, id == 2 || id == 4, id == 3 || id == 4);
     }
 
-    void RowMenu(int i, POINT screen) {
-        if (i < 0 || i >= (int)list.size()) return;
-        const Meeting m = list[(size_t)i];
-        HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, 1, L"Rename…");
-        AppendMenuW(menu, MF_STRING, 2, L"Show in File Explorer");
+    // The right-click menu shared by the list and the gallery: it acts on the picked recordings (the one clicked joins
+    // them, or replaces them when it wasn't picked).
+    void RowMenu(const std::wstring& clicked, POINT screen) {
+        if (!picker.picked.count(clicked)) {
+            picker.picked = {clicked};
+            if (gallery) picker.open = clicked;
+        }
+        const auto ids = Targets();
+        if (ids.empty()) return;
+        auto& store = MeetingStore::Shared();
+        std::vector<std::wstring> tags;
+        bool allStarred = true;
+        for (const auto& id : ids)
+            if (auto m = store.Find(id)) {
+                tags.insert(tags.end(), m->tags.begin(), m->tags.end());
+                allStarred = allStarred && Starred(*m);
+            }
+        tags = audio_library::CleanTags(tags);
+        HMENU menu = CreatePopupMenu(), remove = CreatePopupMenu(), rate = CreatePopupMenu();
+        if (ids.size() == 1) AppendMenuW(menu, MF_STRING, 1, L"Open");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, 3, L"Move to Recycle Bin…");
+        AppendMenuW(menu, MF_STRING, 2, L"Add tags\u2026\tT");
+        for (size_t i = 0; i < tags.size(); ++i) AppendMenuW(remove, MF_STRING, 100 + (UINT_PTR)i, tags[i].c_str());
+        AppendMenuW(menu, MF_POPUP | (tags.empty() ? MF_GRAYED : 0), (UINT_PTR)remove, L"Remove tag");
+        for (int r = 0; r <= 5; ++r)
+            AppendMenuW(rate, MF_STRING, 200 + (UINT_PTR)r, (r == 0 ? std::wstring(L"No stars") : std::wstring((size_t)r, L'\u2605')).append(L"\t").append(std::to_wstring(r)).c_str());
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)rate, L"Rate");
+        AppendMenuW(menu, MF_STRING, 3, allStarred ? L"Remove star" : L"Star");
+        AppendMenuW(menu, MF_STRING, 4, ids.size() == 1 ? L"Rename\u2026" : (L"Rename " + std::to_wstring(ids.size()) + L" recordings\u2026").c_str());
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, 5, L"Show in File Explorer");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, 6, L"Move to Recycle Bin\u2026");
+        Invalidate();
         const int id = TrackPopupMenu(menu, TPM_RETURNCMD, screen.x, screen.y, 0, hwnd, nullptr);
         DestroyMenu(menu);
-        if (id == 1) {
-            if (m.id != selected) Select(m.id);
-            Rename();
+        if (id == 1) OpenFromGallery(ids[0]);
+        if (id == 2) TagPicker();
+        if (id >= 100 && id < 100 + (int)tags.size()) store.RemoveTag(tags[(size_t)id - 100], ids);
+        if (id >= 200 && id <= 205) store.SetRating(id - 200, ids);
+        if (id == 3) store.ToggleStar(ids);
+        if (id == 4) RenameTargets();
+        if (id == 5) RevealTargets();
+        if (id == 6) DeleteTargets();
+        Invalidate();
+    }
+
+    void OpenFromGallery(const std::wstring& id) {
+        picker.picked = {id};
+        if (id != selected) Select(id);
+        SetGallery(false);
+    }
+
+    // T: existing tags to pick (a check on those every target has) or new ones typed, comma-separated.
+    void TagPicker() {
+        const auto ids = Targets();
+        if (ids.empty()) return;
+        auto& store = MeetingStore::Shared();
+        std::vector<Meeting> ms;
+        for (const auto& id : ids)
+            if (auto m = store.Find(id)) ms.push_back(*m);
+        if (ms.empty()) return;
+        const auto all = store.AllTags();
+        std::vector<PaletteItem> items;
+        std::vector<std::pair<std::wstring, bool>> rows;
+        for (const auto& [t, n] : all) {
+            const std::wstring lt = LowerText(t);
+            const bool everyone = std::all_of(ms.begin(), ms.end(), [&](const Meeting& m) {
+                return std::any_of(m.tags.begin(), m.tags.end(), [&](const std::wstring& x) { return LowerText(x) == lt; });
+            });
+            PaletteItem it;
+            it.id = (int)rows.size();
+            it.title = t;
+            it.keywords = L"tag label";
+            it.icon = everyone ? 0xE73E : 0xE8EC;
+            it.hint = std::to_wstring(n);
+            items.push_back(it);
+            rows.push_back({t, everyone});
         }
-        if (id == 2) Reveal(m);
-        if (id == 3) Delete(m.id);
+        const std::wstring what = ms.size() == 1 ? L"\u201C" + ms[0].title + L"\u201D" : std::to_wstring(ms.size()) + L" recordings";
+        PaletteOptions o;
+        o.placeholder = L"Add a tag to " + what + L" (comma-separated to add several)\u2026";
+        o.createLabel = L"Add tag";
+        o.onCreate = [ids](std::wstring text) { MeetingStore::Shared().AddTags(audio_library::ParseTags(text), ids); };
+        ShowPalette(items, [ids, rows](int i) {
+            if (i < 0 || i >= (int)rows.size()) return;
+            auto& st = MeetingStore::Shared();
+            if (rows[(size_t)i].second)
+                st.RemoveTag(rows[(size_t)i].first, ids);
+            else
+                st.AddTags({rows[(size_t)i].first}, ids);
+        }, o);
+    }
+
+    void RenameTargets() {
+        const auto ids = Targets();
+        if (ids.size() == 1) {
+            if (ids[0] != selected) Select(ids[0]);
+            return Rename();
+        }
+        if (ids.size() < 2) return;
+        ShowTextPrompt(L"Rename " + std::to_wstring(ids.size()) + L" recordings  \u00B7  {n} number \u00B7 {name} current title \u00B7 {date} \u00B7 {length}",
+                       L"{name}", [ids](std::wstring tmpl) {
+                           if (TrimText(tmpl).empty()) return;
+                           const int n = MeetingStore::Shared().BatchRename(ids, tmpl);
+                           ShowToast(L"Renamed " + std::to_wstring(n) + L" of " + std::to_wstring(ids.size()), L"", nullptr, nullptr, 3000);
+                       });
+    }
+
+    void RevealTargets() {
+        std::vector<std::wstring> paths;
+        for (const auto& id : Targets())
+            if (auto m = MeetingStore::Shared().Find(id)) paths.push_back(FileExists(m->AudioPath()) ? m->AudioPath() : m->folder);
+        RevealInExplorer(paths);
+    }
+
+    void DeleteTargets() {
+        const auto ids = Targets();
+        if (ids.size() < 2) {
+            if (!ids.empty()) Delete(ids[0]);
+            return;
+        }
+        const std::wstring head = L"Move " + std::to_wstring(ids.size()) + L" recordings to the Recycle Bin?";
+        TASKDIALOG_BUTTON buttons[] = {{IDYES, L"Move to Recycle Bin"}, {IDNO, L"Cancel"}};
+        TASKDIALOGCONFIG c{sizeof(c)};
+        c.hwndParent = hwnd;
+        c.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW;
+        c.pszWindowTitle = L"Meetings";
+        c.pszMainInstruction = head.c_str();
+        c.pszContent = L"Their audio, transcripts and notes go to the Recycle Bin, where you can put them back.";
+        c.cButtons = 2;
+        c.pButtons = buttons;
+        c.nDefaultButton = IDNO;
+        int pressed = IDNO;
+        if (FAILED(TaskDialogIndirect(&c, &pressed, nullptr, nullptr)) || pressed != IDYES) return;
+        if (std::find(ids.begin(), ids.end(), selected) != ids.end()) {
+            ed.FlushNotes();
+            StopPlayer();
+            player.reset();
+            playerPath.clear();
+        }
+        int kept = 0;
+        for (const auto& id : ids) kept += !MeetingStore::Shared().Delete(id);
+        picker.picked.clear();
+        if (kept) ed.status = std::to_wstring(kept) + L" couldn't be moved: still being saved or transcribed.";
+        Invalidate();
+    }
+
+    void FilterMenu(const RECT& r) {
+        auto& store = MeetingStore::Shared();
+        const auto tags = store.AllTags();
+        bool anySummary = false;
+        for (const auto& m : store.All()) anySummary = anySummary || HasSummary(m);
+        auto check = [](bool on) { return on ? MF_CHECKED : 0u; };
+        HMENU menu = CreatePopupMenu(), stars = CreatePopupMenu(), tagMenu = CreatePopupMenu(), renameTag = CreatePopupMenu(),
+              deleteTag = CreatePopupMenu(), source = CreatePopupMenu(), date = CreatePopupMenu(), length = CreatePopupMenu();
+        for (int i = 0; i <= 5; ++i)
+            AppendMenuW(stars, MF_STRING | check(filter.minRating == i), 10 + (UINT_PTR)i,
+                        i == 0 ? L"Any" : (std::wstring((size_t)i, L'\u2605') + (i < 5 ? L"+" : L"")).c_str());
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)stars, L"Stars");
+        AppendMenuW(tagMenu, MF_STRING | check(filter.untagged), 20, L"Untagged");
+        if (!tags.empty()) AppendMenuW(tagMenu, MF_SEPARATOR, 0, nullptr);
+        for (size_t i = 0; i < tags.size() && i < 200; ++i) {
+            const std::wstring lt = LowerText(tags[i].first);
+            const bool on = std::any_of(filter.tags.begin(), filter.tags.end(), [&](const std::wstring& t) { return LowerText(t) == lt; });
+            AppendMenuW(tagMenu, MF_STRING | check(on), 1000 + (UINT_PTR)i, (tags[i].first + L"\t" + std::to_wstring(tags[i].second)).c_str());
+            AppendMenuW(renameTag, MF_STRING, 1300 + (UINT_PTR)i, (tags[i].first + L"\u2026").c_str());
+            AppendMenuW(deleteTag, MF_STRING, 1600 + (UINT_PTR)i, tags[i].first.c_str());
+        }
+        if (!tags.empty()) {
+            AppendMenuW(tagMenu, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(tagMenu, MF_POPUP, (UINT_PTR)renameTag, L"Rename tag");
+            AppendMenuW(tagMenu, MF_POPUP, (UINT_PTR)deleteTag, L"Delete tag from all recordings");
+        } else {
+            DestroyMenu(renameTag);
+            DestroyMenu(deleteTag);
+        }
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)tagMenu, L"Tags");
+        const AudioSource sources[] = {AudioSource::Meeting, AudioSource::Recorder, AudioSource::Imported};
+        for (int i = 0; i < 3; ++i) AppendMenuW(source, MF_STRING | check(filter.sources.count(sources[i]) > 0), 30 + (UINT_PTR)i, AudioSourceLabel(sources[i]));
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)source, L"Source");
+        for (int i = 0; i < 5; ++i) AppendMenuW(date, MF_STRING | check((int)filter.period == i), 40 + (UINT_PTR)i, AudioPeriodLabel((AudioPeriod)i));
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)date, L"Date");
+        for (int i = 0; i < 4; ++i) AppendMenuW(length, MF_STRING | check((int)filter.length == i), 50 + (UINT_PTR)i, AudioLengthLabel((AudioLength)i));
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)length, L"Length");
+        auto tri = [&](const wchar_t* title, std::optional<bool> v, int base, const wchar_t* yes, const wchar_t* no) {
+            HMENU sub = CreatePopupMenu();
+            AppendMenuW(sub, MF_STRING | check(!v), (UINT_PTR)base, L"Any");
+            AppendMenuW(sub, MF_STRING | check(v && *v), (UINT_PTR)base + 1, yes);
+            AppendMenuW(sub, MF_STRING | check(v && !*v), (UINT_PTR)base + 2, no);
+            AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, title);
+        };
+        tri(L"Transcript", filter.transcribed, 60, L"Transcribed", L"No transcript");
+        if (anySummary || filter.summarized) tri(L"Summary", filter.summarized, 70, L"Summarized", L"No summary");
+        tri(L"Edited", filter.edited, 80, L"Edited", L"Not edited");
+        tri(L"Sound", filter.cleaned, 90, L"Cleaned-up sound", L"Original sound");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 1, (std::to_wstring(list.size()) + L" of " + std::to_wstring(store.All().size()) + L" recordings").c_str());
+        AppendMenuW(menu, MF_STRING | (filter.HasConstraints() ? 0 : MF_GRAYED), 2, L"Clear filters");
+        const int id = PopupAt(menu, r);
+        AudioFilter f = filter;
+        auto setTri = [&](std::optional<bool>& v, int base) {
+            if (id == base) v.reset();
+            if (id == base + 1) v = true;
+            if (id == base + 2) v = false;
+        };
+        if (id >= 10 && id <= 15) f.minRating = id - 10;
+        if (id == 20) f.untagged = !f.untagged;
+        if (id >= 1000 && id < 1000 + (int)tags.size()) {
+            const std::wstring t = tags[(size_t)id - 1000].first, lt = LowerText(t);
+            const auto it = std::find_if(f.tags.begin(), f.tags.end(), [&](const std::wstring& x) { return LowerText(x) == lt; });
+            if (it != f.tags.end())
+                f.tags.erase(it);
+            else
+                f.tags.push_back(t);
+        }
+        if (id >= 1300 && id < 1300 + (int)tags.size()) {
+            const std::wstring t = tags[(size_t)id - 1300].first;
+            ShowTextPrompt(L"Rename tag \u201C" + t + L"\u201D everywhere", t, [t](std::wstring to) { MeetingStore::Shared().RenameTag(t, to); });
+        }
+        if (id >= 1600 && id < 1600 + (int)tags.size()) {
+            const std::wstring t = tags[(size_t)id - 1600].first, lt = LowerText(t);
+            store.DeleteTag(t);
+            f.tags.erase(std::remove_if(f.tags.begin(), f.tags.end(), [&](const std::wstring& x) { return LowerText(x) == lt; }), f.tags.end());
+        }
+        if (id >= 30 && id < 33) {
+            if (f.sources.count(sources[id - 30]))
+                f.sources.erase(sources[id - 30]);
+            else
+                f.sources.insert(sources[id - 30]);
+        }
+        if (id >= 40 && id < 45) f.period = (AudioPeriod)(id - 40);
+        if (id >= 50 && id < 54) f.length = (AudioLength)(id - 50);
+        setTri(f.transcribed, 60);
+        setTri(f.summarized, 70);
+        setTri(f.edited, 80);
+        setTri(f.cleaned, 90);
+        if (id == 2) {
+            f = AudioFilter{};
+            f.text = filter.text;
+        }
+        if (!(f == filter)) SetFilter(f);
+    }
+
+    void SortMenu(const RECT& r) {
+        HMENU menu = CreatePopupMenu();
+        for (int i = 0; i < kAudioSorts; ++i) AppendMenuW(menu, MF_STRING | ((int)sort == i ? MF_CHECKED : 0), 1 + (UINT_PTR)i, AudioSortLabel((AudioSort)i));
+        const int id = PopupAt(menu, r);
+        if (id >= 1 && id <= kAudioSorts) SetSort((AudioSort)(id - 1));
+    }
+
+    void RateMenu(const RECT& r) {
+        HMENU menu = CreatePopupMenu();
+        for (int i = 0; i <= 5; ++i) AppendMenuW(menu, MF_STRING, 1 + (UINT_PTR)i, i == 0 ? L"No stars" : std::wstring((size_t)i, L'\u2605').c_str());
+        const int id = PopupAt(menu, r);
+        if (id >= 1) MeetingStore::Shared().SetRating(id - 1, Targets());
     }
 
     // ---------- layout of the transcript ----------
@@ -632,8 +920,10 @@ public:
         FillSolid(dc, {0, 0, W, H}, theme::kBg);
         PaintSidebar(dc, H);
         const RECT right{S(kSidebar), 0, W, H};
-        if (!Open())
+        if (MeetingStore::Shared().All().empty() || (!gallery && !Open()))
             PaintEmpty(dc, right);
+        else if (gallery)
+            PaintGallery(dc, right);
         else
             PaintDetail(dc, right);
     }
@@ -642,43 +932,196 @@ public:
         const int w = S(kSidebar);
         FillSolid(dc, {0, 0, w, H}, theme::kSurface);
         FillSolid(dc, {w - 1, 0, w, H}, theme::kBorder);
-        const RECT box{S(14), S(14), w - S(14), S(44)};
+        // Search, filter, sort.
+        const RECT box{S(14), S(14), w - S(84), S(44)};
         FillRounded(dc, box, S(8), theme::kBgRaised, theme::kBorder);
         if (snapshot || !search) {
             RECT t{box.left + S(10), box.top, box.right - S(8), box.bottom};
-            Text(dc, query.empty() ? L"Search titles and transcripts" : query, t, fUi, query.empty() ? theme::kMuted : theme::kText);
+            Text(dc, filter.text.empty() ? L"Search recordings" : filter.text, t, fUi, filter.text.empty() ? theme::kMuted : theme::kText);
         }
-        RECT open{S(14), S(52), w - S(14), S(84)};
+        const RECT fb{w - S(78), S(14), w - S(48), S(44)}, sb{w - S(44), S(14), w - S(14), S(44)};
+        Text(dc, L"\xE71C", fb, fIcon, filter.HasConstraints() ? theme::kAccent : theme::kTextDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, L"\xE8CB", sb, fIcon, theme::kTextDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        AddHot(fb, Hit::Filter);
+        AddHot(sb, Hit::Sort);
+        int y = S(52);
+        if (filter.HasConstraints()) {
+            // The filters set, each a chip that clears it.
+            int x = S(14);
+            const auto chips = filter.Chips();
+            for (size_t i = 0; i < chips.size(); ++i) {
+                const std::wstring label = chips[i].label + L"  \u2715";
+                const int cw = TextW(dc, label, fSmall) + S(14);
+                if (x + cw > w - S(60)) break;
+                RECT c{x, y, x + cw, y + S(22)};
+                FillRounded(dc, c, S(11), RGB(48, 58, 14));
+                Text(dc, label, c, fSmall, theme::kAccent, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                AddHot(c, Hit::Chip, (int)i);
+                x = c.right + S(5);
+            }
+            RECT clear{w - S(56), y, w - S(14), y + S(22)};
+            Text(dc, L"Clear", clear, fSmall, theme::kTextDim, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            AddHot(clear, Hit::ClearFilters);
+            y += S(26);
+        }
+        RECT open{S(14), y, w - S(14), y + S(32)};
         Text(dc, L"\xE710", {open.left + S(4), open.top, open.left + S(26), open.bottom}, fIcon, theme::kAccent, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        Text(dc, L"Open audio to edit…", {open.left + S(32), open.top, open.right, open.bottom}, fBold, theme::kText);
+        Text(dc, L"Open audio to edit\u2026", {open.left + S(32), open.top, open.right, open.bottom}, fBold, theme::kText);
         AddHot(open, Hit::OpenAudio);
-        FillSolid(dc, {S(14), S(90), w - S(14), S(91)}, theme::kBorder);
-        const int top = S(96);
+        RECT gal{S(8), y + S(34), w - S(8), y + S(66)};
+        if (gallery) FillRounded(dc, gal, S(8), theme::kSelected);
+        Text(dc, L"\xE8A9", {gal.left + S(10), gal.top, gal.left + S(32), gal.bottom}, fIcon, gallery ? theme::kAccent : theme::kTextDim,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, L"Audio gallery", {gal.left + S(38), gal.top, gal.right, gal.bottom}, fBold, theme::kText);
+        const size_t total = MeetingStore::Shared().All().size();
+        const std::wstring count = list.size() == total ? std::to_wstring(total) : std::to_wstring(list.size()) + L" of " + std::to_wstring(total);
+        Text(dc, count, {gal.left, gal.top, gal.right - S(10), gal.bottom}, fSmall, theme::kMuted, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        AddHot(gal, Hit::Gallery);
+        const int top = ListTop();
+        FillSolid(dc, {S(14), top - S(5), w - S(14), top - S(4)}, theme::kBorder);
         HRGN clip = CreateRectRgn(0, top, w - 1, H);
         SelectClipRgn(dc, clip);
         if (list.empty()) {
-            Text(dc, query.empty() ? L"No meetings yet" : L"Nothing matches", {S(22), top + S(10), w - S(14), top + S(40)}, fUi, theme::kMuted);
+            Text(dc, filter.Empty() ? L"No recordings yet" : L"Nothing matches", {S(22), top + S(10), w - S(14), top + S(40)}, fUi, theme::kMuted);
         }
         for (size_t i = 0; i < list.size(); ++i) {
-            const int y = top + (int)i * S(kRowH) - listScroll;
-            if (y + S(kRowH) < top || y > H) continue;
+            const int ry = top + (int)i * S(kRowH) - listScroll;
+            if (ry + S(kRowH) < top || ry > H) continue;
             const Meeting& m = list[i];
-            RECT row{S(8), y + S(2), w - S(8), y + S(kRowH) - S(2)};
-            const bool sel = m.id == selected;
-            if (sel) {
-                FillRounded(dc, row, S(8), theme::kSelected);
-                FillRounded(dc, {row.left, row.top + S(10), row.left + S(3), row.bottom - S(10)}, S(2), theme::kAccent);
-            }
+            RECT row{S(8), ry + S(2), w - S(8), ry + S(kRowH) - S(2)};
+            const bool open1 = m.id == selected && !gallery, picked = picker.picked.count(m.id) > 0;
+            if (open1 || picked) FillRounded(dc, row, S(8), open1 ? theme::kSelected : RGB(36, 38, 32));
+            if (open1) FillRounded(dc, {row.left, row.top + S(10), row.left + S(3), row.bottom - S(10)}, S(2), theme::kAccent);
             AddHot(row, Hit::Row, (int)i);
-            Text(dc, m.title, {row.left + S(14), row.top + S(7), row.right - S(10), row.top + S(27)}, fBold, theme::kText,
-                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            std::wstring sub = meeting_format::DateTime(m.created) + L" · " + meeting_format::Length(m.duration);
+            int right = row.right - S(10);
+            if (m.rating > 0) {
+                const std::wstring stars(std::min(5, m.rating), L'\u2605');
+                const int sw = TextW(dc, stars, fSmall);
+                Text(dc, stars, {right - sw, row.top + S(7), right, row.top + S(27)}, fSmall, theme::kAccent);
+                right -= sw + S(6);
+            }
+            const wchar_t* icon = m.fromRecorder ? L"\xE7C8" : m.imported ? L"\xE8E5" : nullptr;
+            int tx = row.left + S(14);
+            if (icon) {
+                Text(dc, icon, {tx, row.top + S(7), tx + S(16), row.top + S(27)}, MakeSmallIconFont(), theme::kMuted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                tx += S(18);
+            }
+            Text(dc, m.title, {tx, row.top + S(7), right, row.top + S(27)}, fBold, theme::kText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            std::wstring sub = meeting_format::DateTime(m.created) + L" \u00B7 " + meeting_format::Length(m.duration);
             if (MeetingTranscribing(m.id))
-                sub += L" · transcribing…";
+                sub += L" \u00B7 transcribing\u2026";
             else if (m.transcript == TranscriptState::Failed)
-                sub += L" · not transcribed";
+                sub += L" \u00B7 not transcribed";
+            for (size_t k = 0; k < m.tags.size() && k < 3; ++k) sub += L"  #" + m.tags[k];
             Text(dc, sub, {row.left + S(14), row.top + S(28), row.right - S(10), row.top + S(46)}, fSmall, theme::kMuted,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+        SelectClipRgn(dc, nullptr);
+        DeleteObject(clip);
+    }
+
+    HFONT MakeSmallIconFont() {
+        if (!iconSmall_) iconSmall_ = MakeFont(S(12), FW_NORMAL, L"Segoe Fluent Icons");
+        return iconSmall_;
+    }
+
+    void RequestCardPeaks(const std::wstring& path) {
+        if (snapshot || path.empty() || cardPeaks.count(path) || cardLoading.count(path)) return;
+        cardLoading.insert(path);
+        Worker([path] {
+            std::vector<float> p;
+            double secs = 0;
+            FilePeaks(path, 160, &p, &secs);
+            RunOnUi([path, p] {
+                Win* w = Instance();
+                if (!w) return;
+                w->cardLoading.erase(path);
+                w->cardPeaks[path] = p;
+                w->Invalidate();
+            });
+        });
+    }
+
+    int galleryCols = 1;
+
+    // Every recording listed as a card with its waveform: click picks, Ctrl/Shift-click picks several, a double-click
+    // (or Enter) opens it.
+    void PaintGallery(HDC dc, const RECT& r) {
+        content = wave = {};
+        const int x0 = r.left + S(kPad), x1 = r.right - S(kPad);
+        auto& store = MeetingStore::Shared();
+        Text(dc, L"Audio gallery", {x0, S(14), x1, S(44)}, fTitle, theme::kText);
+        const size_t total = store.All().size();
+        const std::wstring sub = (list.size() == total ? std::to_wstring(total) : std::to_wstring(list.size()) + L" of " + std::to_wstring(total)) +
+                                 L" recordings  ·  Sort: " + AudioSortLabel(sort);
+        Text(dc, sub, {x0, S(44), x1, S(62)}, fSmall, theme::kMuted);
+        if (picker.picked.size() > 1) {
+            RECT rn = Button(dc, x1, S(16), L"Rename…", Hit::PickedRename, true);
+            RECT rt = Button(dc, rn.left - S(8), S(16), L"Rate", Hit::PickedRate, true);
+            RECT tg = Button(dc, rt.left - S(8), S(16), L"Tag…", Hit::PickedTag, true);
+            const std::wstring n = std::to_wstring(picker.picked.size()) + L" selected";
+            Text(dc, n, {tg.left - S(200), S(16), tg.left - S(12), S(46)}, fUi, theme::kTextDim, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        }
+        const int top = S(72), gap = S(12), minW = S(220), ch = S(146);
+        const int cols = std::max(1, (x1 - x0 + gap) / (minW + gap)), cw = (x1 - x0 - (cols - 1) * gap) / cols;
+        galleryCols = cols;
+        const int rows = ((int)list.size() + cols - 1) / cols;
+        galleryH = rows * (ch + gap);
+        if (list.empty()) {
+            const int cy = top + S(60);
+            Text(dc, L"No recordings match", {x0, cy, x1, cy + S(24)}, fBig, theme::kText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            const int bw = TextW(dc, L"Clear search and filters", fBold) + S(24);
+            Button(dc, x0 + (x1 - x0 - bw) / 2, cy + S(36), L"Clear search and filters", Hit::ClearFilters);
+            return;
+        }
+        HRGN clip = CreateRectRgn(r.left, top, r.right, r.bottom);
+        SelectClipRgn(dc, clip);
+        for (size_t i = 0; i < list.size(); ++i) {
+            const int col = (int)i % cols, row = (int)i / cols;
+            const int x = x0 + col * (cw + gap), y = top + row * (ch + gap) - galleryScroll;
+            if (y + ch < top || y > r.bottom) continue;
+            const Meeting& m = list[i];
+            const bool picked = picker.picked.count(m.id) > 0;
+            RECT card{x, y, x + cw, y + ch};
+            FillRounded(dc, card, S(10), picked ? theme::kSelected : theme::kSurface, picked ? theme::kAccent : theme::kBorder);
+            AddHot(card, Hit::Card, (int)i);
+            // Its waveform.
+            const RECT wv{x + S(12), y + S(12), x + cw - S(12), y + S(60)};
+            const std::wstring path = PlayablePath(m);
+            const std::vector<float>* p = nullptr;
+            if (snapshot) {
+                p = &peaks;
+            } else if (auto it = cardPeaks.find(path); it != cardPeaks.end()) {
+                p = &it->second;
+            } else {
+                RequestCardPeaks(path);
+            }
+            const int mid = (wv.top + wv.bottom) / 2, half = RectH(wv) / 2;
+            if (!p || p->empty()) {
+                FillSolid(dc, {wv.left, mid, wv.right, mid + 1}, kDim);
+            } else {
+                const int step = std::max(2, S(3)), n = std::max(1, RectW(wv) / step);
+                for (int k = 0; k < n; ++k) {
+                    const size_t a = (size_t)((double)k / n * (double)p->size()), b = std::max(a + 1, (size_t)((double)(k + 1) / n * (double)p->size()));
+                    float v = 0;
+                    for (size_t q = a; q < b && q < p->size(); ++q) v = std::max(v, (*p)[q]);
+                    const int h = std::max(1, (int)(v * (float)half * 0.9f));
+                    FillSolid(dc, {wv.left + k * step, mid - h, wv.left + k * step + std::max(1, step - 1), mid + h}, picked ? theme::kAccent : RGB(128, 128, 120));
+                }
+            }
+            int tx = x + S(12);
+            const wchar_t* icon = m.fromRecorder ? L"\xE7C8" : m.imported ? L"\xE8E5" : nullptr;
+            if (icon) {
+                Text(dc, icon, {tx, y + S(66), tx + S(16), y + S(86)}, MakeSmallIconFont(), theme::kMuted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                tx += S(18);
+            }
+            Text(dc, m.title, {tx, y + S(66), x + cw - S(12), y + S(86)}, fBold, theme::kText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            Text(dc, meeting_format::DateTime(m.created) + L" · " + meeting_format::Length(m.duration), {x + S(12), y + S(88), x + cw - S(12), y + S(106)},
+                 fSmall, theme::kMuted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            std::wstring labels = m.rating > 0 ? std::wstring((size_t)std::min(5, m.rating), L'★') + L"  " : L"";
+            for (size_t k = 0; k < m.tags.size() && k < 3; ++k) labels += L"#" + m.tags[k] + L"  ";
+            if (m.tags.size() > 3) labels += L"+" + std::to_wstring(m.tags.size() - 3);
+            Text(dc, labels, {x + S(12), y + S(110), x + cw - S(12), y + S(132)}, fSmall, theme::kAccent, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
         SelectClipRgn(dc, nullptr);
         DeleteObject(clip);
@@ -702,7 +1145,6 @@ public:
         Button(dc, rec.right + S(10), by, L"Open audio to edit…", Hit::OpenAudio);
     }
 
-    HFONT iconBig_ = nullptr;
     HFONT MakeIconFont(int px) {
         if (!iconBig_) iconBig_ = MakeFont(S(px), FW_NORMAL, L"Segoe Fluent Icons");
         return iconBig_;
@@ -727,7 +1169,30 @@ public:
         if (!m.cuts.empty() && meeting_edit::SavedSeconds(m) > 0.05) part(L"  → " + meeting_format::Clock(meeting_edit::EditedDuration(m)) + L" edited", theme::kAccent);
         part(L"  ·  " + m.SourcesLabel(), theme::kMuted);
         if (!m.markers.empty()) part(L"  ·  ⚑ " + std::to_wstring(m.markers.size()), theme::kAccent);
-        if (m.imported) part(L"  ·  opened from a file", theme::kMuted);
+        if (m.imported) part(L"  \u00B7  opened from a file", theme::kMuted);
+        if (m.fromRecorder) part(L"  \u00B7  from the voice recorder", theme::kMuted);
+        // Stars and tags: click a star to rate, a tag to list its recordings, + Tag to add one.
+        int lx = x0;
+        for (int i = 1; i <= 5; ++i) {
+            RECT st{lx, S(70), lx + S(16), S(90)};
+            Text(dc, i <= m.rating ? L"\u2605" : L"\u2606", st, fUi, i <= m.rating ? theme::kAccent : kDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            AddHot(st, Hit::Star, i);
+            lx = st.right;
+        }
+        lx += S(10);
+        for (size_t i = 0; i < m.tags.size(); ++i) {
+            const std::wstring t = L"#" + m.tags[i];
+            const int tw = TextW(dc, t, fSmall) + S(14);
+            if (lx + tw > x1 - S(80)) break;
+            RECT pill{lx, S(71), lx + tw, S(89)};
+            FillRounded(dc, pill, S(9), theme::kBgRaised);
+            Text(dc, t, pill, fSmall, theme::kTextDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            AddHot(pill, Hit::TagPill, (int)i);
+            lx = pill.right + S(5);
+        }
+        RECT add{lx, S(71), lx + TextW(dc, L"+ Tag", fSmall) + S(14), S(89)};
+        Text(dc, L"+ Tag", add, fSmall, theme::kMuted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        AddHot(add, Hit::AddTag);
 
         // Waveform.
         wave = {x0, S(kHeaderH), x1, S(kHeaderH + kWaveH)};
@@ -935,8 +1400,49 @@ public:
         const Hot hot = *h;
         switch (hot.hit) {
             case Hit::Row:
-                if (hot.index < (int)list.size() && list[(size_t)hot.index].id != selected) Select(list[(size_t)hot.index].id);
+            case Hit::Card:
+                if (hot.index < (int)list.size()) {
+                    const bool ctrl = GetKeyState(VK_CONTROL) < 0;
+                    Pick(list[(size_t)hot.index].id, ctrl, shift);
+                    if (hot.hit == Hit::Row && !ctrl && !shift && gallery) SetGallery(false);
+                }
                 break;
+            case Hit::Filter: FilterMenu(hot.r); break;
+            case Hit::Sort: SortMenu(hot.r); break;
+            case Hit::Chip: {
+                const auto chips = filter.Chips();
+                if (hot.index < (int)chips.size()) {
+                    AudioFilter f = filter;
+                    chips[(size_t)hot.index].clear(f);
+                    SetFilter(f);
+                }
+                break;
+            }
+            case Hit::ClearFilters: {
+                AudioFilter f;
+                if (!gallery || !list.empty()) f.text = filter.text;  // the gallery's empty page clears the search too
+                if (f.text.empty() && search) SetWindowTextW(search, L"");
+                SetFilter(f);
+                break;
+            }
+            case Hit::Gallery: SetGallery(!gallery); break;
+            case Hit::Star:
+                if (Open()) MeetingStore::Shared().SetRating(Open()->rating == hot.index ? 0 : hot.index, {Open()->id});
+                break;
+            case Hit::AddTag:
+                picker.picked = {selected};
+                TagPicker();
+                break;
+            case Hit::TagPill:
+                if (Open() && hot.index < (int)Open()->tags.size()) {
+                    AudioFilter f = filter;
+                    f.tags = {Open()->tags[(size_t)hot.index]};
+                    SetFilter(f);
+                }
+                break;
+            case Hit::PickedTag: TagPicker(); break;
+            case Hit::PickedRate: RateMenu(hot.r); break;
+            case Hit::PickedRename: RenameTargets(); break;
             case Hit::OpenAudio: OpenAudioToEdit(hwnd); break;
             case Hit::Record:
                 if (g_host.record) g_host.record();
@@ -1015,6 +1521,16 @@ public:
             OpenAudioToEdit(hwnd);
             return true;
         }
+        // Labels, as in the capture gallery: 0–5 rate, T tags.
+        if (!ctrl && k >= '0' && k <= '5' && !Targets().empty()) {
+            MeetingStore::Shared().SetRating((int)(k - '0'), Targets());
+            return true;
+        }
+        if (!ctrl && k == 'T') {
+            TagPicker();
+            return true;
+        }
+        if (gallery) return GalleryKey(k, ctrl, shift);
         if (!Open()) return false;
         switch (k) {
             case VK_SPACE: TogglePlay(); return true;
@@ -1050,6 +1566,33 @@ public:
         return true;
     }
 
+    bool GalleryKey(WPARAM k, bool ctrl, bool shift) {
+        if (list.empty()) return false;
+        int at = 0;
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].id == (picker.open.empty() ? selected : picker.open)) at = (int)i;
+        switch (k) {
+            case VK_RETURN: OpenFromGallery(list[(size_t)at].id); return true;
+            case VK_DELETE: DeleteTargets(); return true;
+            case VK_ESCAPE: SetGallery(false); return true;
+            case 'A':
+                if (!ctrl) return false;
+                for (const auto& m : list) picker.picked.insert(m.id);
+                Invalidate();
+                return true;
+            case VK_LEFT:
+            case VK_RIGHT:
+            case VK_UP:
+            case VK_DOWN: {
+                const int step = k == VK_LEFT ? -1 : k == VK_RIGHT ? 1 : k == VK_UP ? -galleryCols : galleryCols;
+                const int to = std::clamp(at + step, 0, (int)list.size() - 1);
+                Pick(list[(size_t)to].id, false, shift);
+                return true;
+            }
+            default: return false;
+        }
+    }
+
     void CopySelection() {
         const auto sel = ed.Selection();
         if (!sel) return CopyTranscript();
@@ -1075,8 +1618,12 @@ public:
         if (p.x < S(kSidebar)) {
             RECT rc;
             GetClientRect(hwnd, &rc);
-            const int h = RectH(rc) - S(96);
+            const int h = RectH(rc) - ListTop();
             listScroll = std::clamp(listScroll + step, 0, std::max(0, (int)list.size() * S(kRowH) - h));
+        } else if (gallery) {
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            galleryScroll = std::clamp(galleryScroll + step, 0, std::max(0, galleryH - (RectH(rc) - S(70))));
         } else if (tab == MeetingsTab::Transcript) {
             textScroll = std::clamp(textScroll + step, 0, std::max(0, contentH - RectH(content)));
             follow = !playing;  // scrolling while playing stops following until play starts again
@@ -1088,12 +1635,12 @@ public:
         if (!hwnd) return;
         RECT rc;
         GetClientRect(hwnd, &rc);
-        if (search) MoveWindow(search, S(24), S(20), S(kSidebar) - S(48), S(20), TRUE);
+        if (search) MoveWindow(search, S(24), S(20), S(kSidebar) - S(118), S(20), TRUE);
         if (notes) {
             const int x0 = S(kSidebar) + S(kPad), x1 = rc.right - S(kPad);
             const int top = S(kHeaderH + kWaveH + kTransportH + 4 + kTabsH) + S(8), bottom = rc.bottom - S(kStatusH) - S(8);
             MoveWindow(notes, x0 + S(12), top + S(10), std::max(10, x1 - x0 - S(24)), std::max(10, bottom - top - S(20)), TRUE);
-            ShowWindow(notes, tab == MeetingsTab::Notes && Open() ? SW_SHOW : SW_HIDE);
+            ShowWindow(notes, tab == MeetingsTab::Notes && Open() && !gallery ? SW_SHOW : SW_HIDE);
         }
         layoutDirty = true;
         Invalidate();
@@ -1144,8 +1691,8 @@ LRESULT Win::Proc(UINT m, WPARAM w, LPARAM l) {
                 std::wstring t((size_t)n + 1, L'\0');
                 GetWindowTextW(search, t.data(), n + 1);
                 t.resize((size_t)n);
-                query = t;
-                listScroll = 0;
+                filter.text = t;
+                listScroll = galleryScroll = 0;
                 RecomputeList();
                 Invalidate();
             }
@@ -1161,7 +1708,15 @@ LRESULT Win::Proc(UINT m, WPARAM w, LPARAM l) {
         case WM_LBUTTONDOWN:
         case WM_LBUTTONDBLCLK: {
             if (GetFocus() != hwnd) SetFocus(hwnd);
-            Click({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, (w & MK_SHIFT) != 0);
+            const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            if (m == WM_LBUTTONDBLCLK) {
+                const Hot* h = HotAt(p);
+                if (h && h->hit == Hit::Card && h->index < (int)list.size()) {
+                    OpenFromGallery(list[(size_t)h->index].id);
+                    return 0;
+                }
+            }
+            Click(p, (w & MK_SHIFT) != 0);
             return 0;
         }
         case WM_MOUSEMOVE: Drag({GET_X_LPARAM(l), GET_Y_LPARAM(l)}); return 0;
@@ -1175,10 +1730,10 @@ LRESULT Win::Proc(UINT m, WPARAM w, LPARAM l) {
         case WM_RBUTTONUP: {
             const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             const Hot* h = HotAt(p);
-            if (h && h->hit == Hit::Row) {
+            if (h && (h->hit == Hit::Row || h->hit == Hit::Card) && h->index < (int)list.size()) {
                 POINT sp = p;
                 ClientToScreen(hwnd, &sp);
-                RowMenu(h->index, sp);
+                RowMenu(list[(size_t)h->index].id, sp);
             }
             return 0;
         }
@@ -1210,8 +1765,6 @@ LRESULT Win::Proc(UINT m, WPARAM w, LPARAM l) {
         }
         case WM_DPICHANGED: {
             s = HIWORD(w) / 96.f;
-            if (iconBig_) DeleteObject(iconBig_);
-            iconBig_ = nullptr;
             Fonts();
             const RECT* r = reinterpret_cast<const RECT*>(l);
             SetWindowPos(hwnd, nullptr, r->left, r->top, RectW(*r), RectH(*r), SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1274,7 +1827,6 @@ LRESULT CALLBACK MeetingsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_NCDESTROY) {
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
         win->FreeFonts();
-        if (win->iconBig_) DeleteObject(win->iconBig_);
         DeleteObject(win->raisedBrush);
         DeleteObject(win->bgBrush);
         if (g_win == win) g_win = nullptr;
@@ -1351,6 +1903,13 @@ bool Create(Win* win) {
     SendMessageW(win->notes, EM_SETLIMITTEXT, 200000, 0);
     win->listener = MeetingStore::Shared().AddListener([hwnd](const std::wstring&) { PostMessageW(hwnd, WM_STORE, 0, 0); });
     SetTimer(hwnd, kBusyTimer, 1000, nullptr);
+    {
+        wchar_t v[32] = {};
+        GetPrivateProfileStringW(L"View", L"AudioGallerySort", L"newest", v, 32, ini.c_str());
+        win->sort = AudioSortFromKey(v);
+        win->gallery = GetPrivateProfileIntW(L"View", L"AudioGalleryOpen", 0, ini.c_str()) != 0;
+        win->RecomputeList();
+    }
     win->Layout();
     ShowWindow(hwnd, maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
     ForceForeground(hwnd);
@@ -1485,7 +2044,9 @@ BitmapPtr MeetingsWindowSnapshot(const std::wstring& select, int width, int heig
     w.selected = select;
     w.ed.Load(select.empty() ? std::nullopt : MeetingStore::Shared().Find(select));
     w.peaks = peaks;
-    w.tab = tab;
+    w.gallery = tab == MeetingsTab::Gallery;
+    w.tab = w.gallery ? MeetingsTab::Transcript : tab;
+    if (!select.empty()) w.picker.picked = {select};
     if (setup) setup(w.ed, &w.time, &w.ed.status);
     auto bmp = Bitmap::Create(width, height);
     {
@@ -1494,7 +2055,6 @@ BitmapPtr MeetingsWindowSnapshot(const std::wstring& select, int width, int heig
     }
     for (int i = 0, n = bmp->Width() * bmp->Height(); i < n; ++i) bmp->Bits()[i] |= 0xFF000000;
     w.FreeFonts();
-    if (w.iconBig_) DeleteObject(w.iconBig_);
     return bmp;
 }
 
@@ -1601,11 +2161,27 @@ ATHER_TEST(meetings_window_snapshots) {
     });
     const auto failed = MeetingsWindowSnapshot(m.id, 1180, 780, 1.5f, FakePeaks(), MeetingsTab::Transcript);
     CHECK(failed && failed->Width() == 1180 && Drawn(*failed));
+    // The audio gallery: recordings as cards with stars, tags and where they came from (AudioLibraryTests' snapshot).
+    const wchar_t* titles[] = {L"Client kickoff", L"Pricing call", L"Voice memo: ideas", L"Podcast interview", L"Standup"};
+    for (int i = 0; i < 5; ++i) {
+        Meeting x = DemoMeeting(store.Root());
+        x.title = titles[i];
+        x.created -= 86400.0 * (i + 1);
+        x.duration = 300.0 * (i + 1) + 17;
+        x.rating = (5 - i) % 4;
+        x.tags = i % 2 ? std::vector<std::wstring>{L"client"} : std::vector<std::wstring>{L"team", L"Q1"};
+        x.fromRecorder = i == 2;
+        x.imported = i == 3;
+        CHECK(store.Save(x));
+    }
+    const auto gallery = MeetingsWindowSnapshot(m.id, 1180, 780, 1, FakePeaks(160), MeetingsTab::Gallery);
+    CHECK(gallery && Drawn(*gallery));
     wchar_t out[MAX_PATH];
     if (GetEnvironmentVariableW(L"ATHER_TEST_OUT", out, MAX_PATH)) {
         CHECK(SavePng(*transcript, std::wstring(out) + L"\\ui-meetings-transcript.png"));
         CHECK(SavePng(*notesPic, std::wstring(out) + L"\\ui-meetings-notes.png"));
         CHECK(SavePng(*empty, std::wstring(out) + L"\\ui-meetings-empty.png"));
+        CHECK(SavePng(*gallery, std::wstring(out) + L"\\ui-audio-gallery.png"));
     }
     store.SetCapturesFolder(before.size() > 9 ? before.substr(0, before.size() - 9) : captures);  // Root() ends in \Meetings
 }

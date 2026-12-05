@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 
+#include "audio_library.h"
 #include "selftest.h"
 
 namespace ather {
@@ -187,6 +188,85 @@ std::vector<Meeting> MeetingStore::Search(const std::wstring& query) const {
     return out;
 }
 
+std::vector<std::pair<std::wstring, int>> MeetingStore::AllTags() const { return audio_library::AllTags(meetings_); }
+
+void MeetingStore::SetRating(int rating, const std::vector<std::wstring>& ids) {
+    const int r = std::clamp(rating, 0, 5);
+    for (const auto& id : ids)
+        if (auto m = Find(id); m && m->rating != r) Update(id, [&](Meeting& x) { x.rating = r; });
+}
+
+void MeetingStore::ToggleStar(const std::vector<std::wstring>& ids) {
+    std::vector<Meeting> all;
+    for (const auto& id : ids)
+        if (auto m = Find(id)) all.push_back(*m);
+    if (all.empty()) return;
+    const bool allStarred = std::all_of(all.begin(), all.end(), [](const Meeting& m) { return Starred(m); });
+    if (allStarred) return SetRating(0, ids);
+    for (const auto& m : all)
+        if (!Starred(m)) Update(m.id, [](Meeting& x) { x.rating = 1; });
+}
+
+void MeetingStore::AddTags(const std::vector<std::wstring>& tags, const std::vector<std::wstring>& ids) {
+    const auto add = audio_library::CleanTags(tags);
+    if (add.empty()) return;
+    std::map<std::wstring, std::wstring> known;
+    for (const auto& [t, n] : AllTags()) known.emplace(LowerText(t), t);
+    std::vector<std::wstring> spelled;
+    for (const auto& t : add) spelled.push_back(known.count(LowerText(t)) ? known[LowerText(t)] : t);
+    for (const auto& id : ids) {
+        auto m = Find(id);
+        if (!m) continue;
+        std::vector<std::wstring> merged = m->tags;
+        merged.insert(merged.end(), spelled.begin(), spelled.end());
+        merged = audio_library::CleanTags(merged);
+        if (merged != m->tags) Update(id, [&](Meeting& x) { x.tags = merged; });
+    }
+}
+
+void MeetingStore::RemoveTag(const std::wstring& tag, const std::vector<std::wstring>& ids) {
+    const std::wstring lt = LowerText(tag);
+    auto same = [&](const std::wstring& t) { return LowerText(t) == lt; };
+    for (const auto& id : ids) {
+        auto m = Find(id);
+        if (!m || std::none_of(m->tags.begin(), m->tags.end(), same)) continue;
+        Update(id, [&](Meeting& x) { x.tags.erase(std::remove_if(x.tags.begin(), x.tags.end(), same), x.tags.end()); });
+    }
+}
+
+void MeetingStore::RenameTag(const std::wstring& from, const std::wstring& to) {
+    const auto clean = audio_library::CleanTags({to});
+    if (clean.empty()) return;
+    const std::wstring lt = LowerText(from);
+    std::vector<std::wstring> ids;
+    for (const auto& m : meetings_)
+        if (std::any_of(m.tags.begin(), m.tags.end(), [&](const std::wstring& t) { return LowerText(t) == lt; })) ids.push_back(m.id);
+    for (const auto& id : ids)
+        Update(id, [&](Meeting& x) {
+            for (auto& t : x.tags)
+                if (LowerText(t) == lt) t = clean[0];
+            x.tags = audio_library::CleanTags(x.tags);
+        });
+}
+
+void MeetingStore::DeleteTag(const std::wstring& tag) {
+    std::vector<std::wstring> ids;
+    for (const auto& m : meetings_) ids.push_back(m.id);
+    RemoveTag(tag, ids);
+}
+
+int MeetingStore::BatchRename(const std::vector<std::wstring>& ids, const std::wstring& tmpl) {
+    int done = 0;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        auto m = Find(ids[i]);
+        if (!m) continue;
+        const std::wstring t = audio_library::Renamed(tmpl, *m, (int)i + 1, (int)ids.size());
+        if (t.empty() || t == m->title) continue;
+        if (Rename(ids[i], t)) ++done;
+    }
+    return done;
+}
+
 bool MeetingStore::Export(const Meeting& m, MeetingExportKind kind, bool edited, const std::wstring& path) {
     return WriteFileAtomically(path, ExportRender(m, kind, edited));
 }
@@ -270,6 +350,55 @@ ATHER_TEST(meeting_store_round_trip_writes_markdown_and_agent_json) {
     const std::wstring folder = store.Find(m.id)->folder;
     CHECK(store.Delete(m.id));
     CHECK(store.All().empty() && !DirExists(folder));
+}
+
+
+// Labelling, starring and batch renaming save meeting.json (AudioLibraryTests testStoreLabelsStarsAndBatchRename), and a
+// voice recorder's recording is recognized on disk (testRecorderSourceIsFoundOnDisk).
+ATHER_TEST(meeting_store_labels_stars_and_batch_rename) {
+    MeetingStore store;
+    store.SetCapturesFolder(test::TempDir());
+    const std::wstring tag = L"test-" + NewUuid().substr(0, 6);
+    std::vector<std::wstring> ids;
+    for (int i = 1; i <= 3; ++i) {
+        Meeting m;
+        m.id = NewUuid();
+        m.title = L"Gallery test " + std::to_wstring(i);
+        m.created = 1764927660 + i;
+        m.duration = 60;
+        m.tags = {tag};
+        m.folder = store.UniqueFolder(MeetingFolderName(m.created, m.title));
+        CHECK(store.Save(m));
+        ids.push_back(m.id);
+    }
+    store.AddTags({L"#Pricing", L"client"}, {ids[0], ids[1]});
+    store.SetRating(4, {ids[0]});
+    store.ToggleStar({ids[0], ids[1]});
+    CHECK_EQ(store.Find(ids[1])->rating, 1);  // starring keeps existing stars and gives the rest one
+    CHECK_EQ(store.Find(ids[0])->rating, 4);
+    store.ToggleStar({ids[0], ids[1]});
+    CHECK_EQ(store.Find(ids[0])->rating, 0);  // all starred: unstar all
+    store.RenameTag(L"pricing", L"Budget");
+    store.RemoveTag(L"CLIENT", {ids[0]});
+    CHECK((store.Find(ids[0])->tags == std::vector<std::wstring>{tag, L"Budget"}));
+    CHECK((store.Find(ids[1])->tags == std::vector<std::wstring>{tag, L"Budget", L"client"}));
+    store.AddTags({L"CLIENT"}, {ids[2]});  // spelled as it already is elsewhere
+    CHECK((store.Find(ids[2])->tags == std::vector<std::wstring>{tag, L"client"}));
+    CHECK(!store.AllTags().empty() && store.AllTags()[0].first == tag && store.AllTags()[0].second == 3);
+    CHECK_EQ(store.BatchRename(ids, L"Session {n} {name}"), 3);
+    const auto renamed = store.Find(ids[2]);
+    CHECK(renamed && renamed->title == L"Session 3 Gallery test 3");
+    CHECK(renamed && renamed->folder.size() > 24 && renamed->folder.substr(renamed->folder.size() - 24) == L"Session 3 Gallery test 3");
+    const auto onDisk = MeetingStore::Read(store.Find(ids[1])->folder);
+    CHECK(onDisk && (onDisk->tags == std::vector<std::wstring>{tag, L"Budget", L"client"}));
+    store.DeleteTag(tag);
+    for (const auto& id : ids) {
+        const auto f = store.Find(id);
+        CHECK(f && std::find(f->tags.begin(), f->tags.end(), tag) == f->tags.end());
+    }
+    CHECK(SourceOf(*MeetingStore::Read(renamed->folder)) == AudioSource::Meeting);
+    WriteFileAtomically(renamed->folder + L"\\recorder.ogg", "OggS");
+    CHECK(SourceOf(*MeetingStore::Read(renamed->folder)) == AudioSource::Recorder);
 }
 
 }  // namespace ather

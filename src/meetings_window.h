@@ -37,7 +37,7 @@ bool ImportAudioFile(const std::wstring& path, const std::wstring& folder, bool 
 
 // The window drawn into a picture without showing it (tests, snapshots): `select` open (or the empty page), `peaks` as its
 // waveform, `setup` to set a selection, a tab or a status first. Scale 1 = 96 DPI.
-enum class MeetingsTab { Transcript, Notes };
+enum class MeetingsTab { Transcript, Notes, Gallery };  // Gallery: the audio gallery instead of a meeting
 BitmapPtr MeetingsWindowSnapshot(const std::wstring& select, int width, int height, float scale, const std::vector<float>& peaks,
                                  MeetingsTab tab, const std::function<void(MeetingsEditor&, double* time, std::wstring* status)>& setup = {});
 
