@@ -6923,6 +6923,18 @@ ATHER_TEST(video_editor_loop) {
     e->loops = 0;
     e->Seek(1.5);
     e->Play();
+    {  // DIAG
+        double lastT = -1;
+        bool lastPP = false;
+        for (int i = 0; i < 100 && e->playing && e->loops < 1; ++i) {
+            lastT = e->player->Now();
+            lastPP = e->player->Playing();
+            Pump(20);
+        }
+        test::Note("diag: last player now " + std::to_string(lastT) + ", player playing " + std::to_string(lastPP) + ", duration " +
+                   std::to_string(e->duration) + ", loop " + std::to_string(e->LoopRange().first) + "-" + std::to_string(e->LoopRange().second) +
+                   ", clip1 out " + std::to_string(e->edit.clips.back().out) + ", loops " + std::to_string(e->loops));
+    }
     waitFor([&] { return e->loops >= 1; });
     CHECK(e->loops >= 1);
     CHECK(e->playing);
