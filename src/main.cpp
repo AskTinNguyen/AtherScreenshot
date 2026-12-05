@@ -227,7 +227,7 @@ bool g_deferredUntrusted = false, g_delayedUntrusted = false;
 // False while running a command a link or another app asked for (see RunCli). Captures read it when they
 // start, so a later command can't change it for a capture that's already under way.
 bool g_uploadAllowed = true;
-std::vector<int> g_mru;
+std::vector<std::wstring> g_mru;  // palette keys, most recently run first ([Palette] PaletteMRU)
 std::vector<std::wstring> g_recents;
 
 void Execute(int id, bool deferCapture, bool untrusted = false);
@@ -890,33 +890,125 @@ std::wstring HintFor(const CmdDef& c) {
     return g_settings.Hotkey(c.key);
 }
 
-std::vector<PaletteItem> BuildPaletteItems() {
-    std::vector<PaletteItem> items;
-    for (const auto& c : kCmds)
-        if (c.id != CmdPalette && c.id != CmdStopRecording) items.push_back({c.id, c.title, HintFor(c), c.keywords, c.icon});
-    auto rank = [](int id) {
-        auto it = std::find(g_mru.begin(), g_mru.end(), id);
-        return it == g_mru.end() ? INT_MAX : (int)(it - g_mru.begin());
+// Every command, by area, in the order it is listed on its tab: the one place that decides both (Area.layout in
+// Launcher.swift). A test checks every command is placed exactly once.
+const std::vector<std::pair<Area, std::vector<int>>>& Layout() {
+    static const std::vector<std::pair<Area, std::vector<int>>> layout = {
+        {Area::Capture, {CmdRegion, CmdWindow, CmdFullscreen, CmdMonitor, CmdScrolling, CmdOcr, CmdRegionEdit, CmdRegionPin,
+                         CmdRegionUpload, CmdRegionRedact, CmdLastRegion, CmdRegionDelayed, CmdFullscreenDelayed, CmdColorPicker,
+                         CmdRuler, CmdHistory, CmdEditLast, CmdCopyLast, CmdOpenLast, CmdPinLast, CmdRenameLast, CmdUploadLast,
+                         CmdUploadFile, CmdOpenImage, CmdCompressFile, CmdOpenFolder, CmdCloseAllPins, CmdToggleClipboard,
+                         CmdToggleSave, CmdToggleCursor, CmdToggleAutoRedact}},
+        {Area::Record, {CmdRecordVideo, CmdRecordGif, CmdRecordWindow, CmdStopRecording, CmdPauseRecording, CmdBugReport,
+                        CmdCopyLastBug, CmdOpenBugsFolder, CmdToggleSystemAudio, CmdToggleMic, CmdToggleClicks, CmdToggleKeys,
+                        CmdToggleGamepad}},
+        {Area::Audio, {}},
+        {Area::Prompts, {CmdInsertQuickPrompt, CmdOpenQuickPrompts, CmdNewQuickPrompt, CmdNewQuickPromptFromClipboard,
+                         CmdToggleQuickPrompts, CmdToggleAgents, CmdCopyAgentSetup}},
+        {Area::App, {CmdEditSettings, CmdReloadSettings, CmdCheckUpdates, CmdToggleStartup, CmdAbout, CmdExit, CmdPalette}},
     };
-    std::stable_sort(items.begin(), items.end(), [&](const PaletteItem& a, const PaletteItem& b) { return rank(a.id) < rank(b.id); });
-    if (IsRecording()) {
-        const CmdDef* c = FindCmd(CmdStopRecording);
-        items.insert(items.begin(), {c->id, c->title, HintFor(*c), c->keywords, c->icon});
+    return layout;
+}
+
+// Where a command lives and its place there (search-only App commands have no tab).
+std::pair<Area, int> PlaceOf(int id) {
+    for (const auto& [area, ids] : Layout())
+        for (size_t i = 0; i < ids.size(); ++i)
+            if (ids[i] == id) return {area, (int)i};
+    return {Area::App, INT_MAX};
+}
+
+// Pinned on top of every tab while it is the way to stop or steer something you started; hidden when it would do
+// nothing. Collecting from a voice recorder is never pinned: with auto-collect on it runs all the time.
+Liveness LivenessOf(int id, const LauncherContext& c) {
+    switch (id) {
+        case CmdStopRecording:
+        case CmdPauseRecording: return c.recording ? Liveness::Pinned : Liveness::Hidden;
+        default: return Liveness::Normal;
     }
-    g_recents = RecentCaptures(g_settings.CapturesFolder(), 8, true);
+}
+
+LauncherContext NowRunning() {
+    LauncherContext c;
+    c.recording = IsRecording();
+    return c;
+}
+
+// "5 Dec 14:03" for a recent capture's hint.
+std::wstring ShortFileDate(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    FILETIME local{};
+    SYSTEMTIME st{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) || !FileTimeToLocalFileTime(&a.ftLastWriteTime, &local) ||
+        !FileTimeToSystemTime(&local, &st))
+        return L"";
+    static const wchar_t* const months[] = {L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec"};
+    wchar_t buf[40];
+    swprintf_s(buf, L"%u %s %02u:%02u", st.wDay, months[(st.wMonth + 11) % 12], st.wHour, st.wMinute);
+    return buf;
+}
+
+std::vector<PaletteItem> BuildPaletteItems(const LauncherContext& now) {
+    std::vector<const CmdDef*> defs;
+    for (const auto& c : kCmds)
+        if (c.id != CmdPalette) defs.push_back(&c);
+    std::stable_sort(defs.begin(), defs.end(), [](const CmdDef* a, const CmdDef* b) { return PlaceOf(a->id).second < PlaceOf(b->id).second; });
+    std::vector<PaletteItem> items;
+    for (const CmdDef* c : defs) {
+        const Liveness live = LivenessOf(c->id, now);
+        if (live == Liveness::Hidden) continue;
+        PaletteItem p{c->id, c->title, HintFor(*c), c->keywords, c->icon};
+        p.key = c->key;
+        p.tab = AreaTab(PlaceOf(c->id).first);
+        p.pinned = live == Liveness::Pinned;
+        items.push_back(std::move(p));
+    }
+    // The Recent tab: the newest captures and recordings, each with its own key so ranking tells them apart.
+    g_recents = RecentCaptures(g_settings.CapturesFolder(), kRecentFiles, true);
     for (size_t i = 0; i < g_recents.size(); ++i) {
         const bool video = IsVideoFile(g_recents[i]);
-        items.push_back({CmdRecentBase + (int)i, FileNameOf(g_recents[i]), L"Recent", video ? L"recent open history video recording file" : L"recent open history image file",
-                         (wchar_t)(video ? 0xE714 : 0xEB9F)});
+        PaletteItem p{CmdRecentBase + (int)i, FileNameOf(g_recents[i]), ShortFileDate(g_recents[i]),
+                      video ? L"recent last history video recording file open" : L"recent last history image capture file open",
+                      (wchar_t)(video ? 0xE714 : 0xEB9F)};
+        p.key = L"recent:" + FileNameOf(g_recents[i]);
+        p.tab = AreaTab(Area::Recent);
+        items.push_back(std::move(p));
     }
     return items;
+}
+std::vector<PaletteItem> BuildPaletteItems() { return BuildPaletteItems(NowRunning()); }
+
+void LoadPaletteMru() {
+    g_mru.clear();
+    const std::wstring v = g_settings.Raw(L"Palette", L"PaletteMRU", L"");
+    for (size_t a = 0; a < v.size();) {
+        size_t b = v.find(L'|', a);
+        if (b == std::wstring::npos) b = v.size();
+        if (b > a && g_mru.size() < 12) g_mru.push_back(v.substr(a, b - a));
+        a = b + 1;
+    }
+}
+
+PaletteOptions MainPaletteOptions() {
+    PaletteOptions o;
+    o.tabs = AreaTabTitles();
+    o.recentTab = AreaTab(Area::Recent);
+    o.mru = g_mru;
+    o.onRan = [](const std::wstring& key) {
+        g_mru = PaletteModel::Ran(key, g_mru);
+        std::wstring v;
+        for (const auto& k : g_mru) v += (v.empty() ? L"" : L"|") + k;
+        g_settings.WriteString(L"Palette", L"PaletteMRU", v);
+    };
+    return o;
 }
 
 void TogglePalette() {
     if (PaletteVisible()) return HidePalette(true);
     if (OverlayActive()) return;
     if (g_settings.ChangedOnDisk()) ReloadSettings(false);
-    ShowPalette(BuildPaletteItems(), [](int id) { Execute(id, true); });
+    LoadPaletteMru();
+    ShowPalette(BuildPaletteItems(), [](int id) { Execute(id, true); }, MainPaletteOptions());
 }
 
 // ---- commands ----
@@ -1020,11 +1112,6 @@ void Execute(int id, bool deferCapture, bool untrusted) {
     }
     const CmdDef* def = FindCmd(id);
     if (!def) return;
-    if (id != CmdPalette) {
-        g_mru.erase(std::remove(g_mru.begin(), g_mru.end(), id), g_mru.end());
-        g_mru.insert(g_mru.begin(), id);
-        if (g_mru.size() > 5) g_mru.pop_back();
-    }
     if (deferCapture && def->capture) {
         // Let the palette / menu disappear from the screen before we grab it.
         g_deferredCmd = id;
@@ -2194,4 +2281,97 @@ ATHER_TEST(quickprompts_paste_into_text_boxes) {
 
     if (!developers.empty()) CopyTextToClipboard(frame, developers);
     DestroyWindow(frame);
+}
+
+// ---- palette tabs (LauncherTests.swift) ----
+
+namespace {
+std::vector<std::wstring> RowKeys(const PaletteModel& m, const std::wstring& q, Area a) {
+    std::vector<std::wstring> k;
+    for (const auto& r : m.Rows(q, AreaTab(a))) k.push_back(m.items[r.item].key);
+    return k;
+}
+PaletteModel MainModel(const LauncherContext& now, std::vector<std::wstring> mru = {}) {
+    return PaletteModel{BuildPaletteItems(now), AreaTabTitles(), std::move(mru), AreaTab(Area::Recent)};
+}
+std::wstring KeyOf(int id) { return FindCmd(id)->key; }
+}  // namespace
+
+ATHER_TEST(palette_every_command_has_exactly_one_place) {
+    std::vector<int> placed;
+    for (const auto& entry : Layout()) placed.insert(placed.end(), entry.second.begin(), entry.second.end());
+    std::vector<int> sorted = placed;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());  // listed twice
+    for (const auto& c : kCmds) {
+        test::Note("no tab for " + ToUtf8(c.key));
+        CHECK(std::find(placed.begin(), placed.end(), c.id) != placed.end());
+    }
+    CHECK_EQ(placed.size(), std::size(kCmds));
+}
+
+ATHER_TEST(palette_tabs_list_their_commands_in_layout_order) {
+    const PaletteModel m = MainModel({});
+    CHECK(RowKeys(m, L"", Area::Capture).front() == KeyOf(CmdRegion));
+    CHECK(RowKeys(m, L"", Area::Record).front() == KeyOf(CmdRecordVideo));
+    CHECK(RowKeys(m, L"", Area::Prompts).front() == KeyOf(CmdInsertQuickPrompt));
+    for (int t = 0; t < kAreaTabs; ++t) {  // App commands are on no tab
+        const auto k = RowKeys(m, L"", (Area)t);
+        CHECK(std::find(k.begin(), k.end(), KeyOf(CmdEditSettings)) == k.end());
+    }
+    // Stop and Pause are hidden while nothing records, and pinned on every tab while something does.
+    for (const auto& it : m.items) CHECK(it.id != CmdStopRecording && it.id != CmdPauseRecording && !it.pinned);
+    const PaletteModel rec = MainModel({.recording = true});
+    for (int t = 0; t < kAreaTabs; ++t) {
+        const auto k = RowKeys(rec, L"", (Area)t);
+        CHECK(k.size() >= 2 && k[0] == KeyOf(CmdStopRecording) && k[1] == KeyOf(CmdPauseRecording));
+        CHECK_EQ(std::count(k.begin(), k.end(), KeyOf(CmdStopRecording)), 1);
+    }
+    CHECK(RowKeys(rec, L"recording", Area::Capture).front() == KeyOf(CmdStopRecording));
+}
+
+ATHER_TEST(palette_search_spans_all_tabs_and_dims_the_others) {
+    const PaletteModel m = MainModel({});
+    CHECK(RowKeys(m, L"settings", Area::Recent).front() == KeyOf(CmdEditSettings));  // a command on no tab
+    const auto q = m.Rows(L"quickprompt", 0);
+    CHECK(!q.empty());
+    for (const auto& r : q) CHECK(m.items[r.item].tab == AreaTab(Area::Prompts));
+    CHECK((m.Dimmed(L"quickprompt") == std::set<int>{AreaTab(Area::Recent), AreaTab(Area::Capture), AreaTab(Area::Record), AreaTab(Area::Audio)}));
+    CHECK(m.Dimmed(L"").empty());
+    CHECK(RowKeys(m, L"capture region", Area::Recent).front() == KeyOf(CmdRegion));
+    const auto bug = RowKeys(m, L"record bug", Area::Recent);  // "record" is the tab's name
+    CHECK(std::find(bug.begin(), bug.end(), KeyOf(CmdBugReport)) != bug.end());
+}
+
+ATHER_TEST(palette_recent_tab_and_opening_tab) {
+    CHECK_EQ(MainModel({}).OpenTab(), AreaTab(Area::Capture));  // never an empty Recent on first launch
+    CHECK_EQ(MainModel({}, {KeyOf(CmdEditSettings), KeyOf(CmdRecordGif)}).OpenTab(), AreaTab(Area::Record));
+    // Recent: the commands in the order run (search-only ones included, vanished ones skipped), capped at six.
+    std::vector<std::wstring> mru = {KeyOf(CmdOcr), L"GoneCommand", KeyOf(CmdEditSettings)};
+    for (int id : {CmdRegion, CmdWindow, CmdFullscreen, CmdMonitor, CmdScrolling}) mru.push_back(KeyOf(id));
+    const auto rows = RowKeys(MainModel({}, mru), L"", Area::Recent);
+    CHECK(rows.size() >= 6 && rows[0] == KeyOf(CmdOcr) && rows[1] == KeyOf(CmdEditSettings) && rows[5] == KeyOf(CmdMonitor));
+    for (size_t i = 6; i < rows.size(); ++i) CHECK(rows[i].starts_with(L"recent:"));  // then the newest files
+    // Recent capture rows each have their own key.
+    std::set<std::wstring> keys;
+    for (const auto& it : BuildPaletteItems({}))
+        if (it.id >= CmdRecentBase) CHECK(keys.insert(it.key).second && it.key.starts_with(L"recent:"));
+}
+
+ATHER_TEST(palette_tab_strip_snapshot) {
+    std::vector<std::wstring> rows;
+    PaletteOptions o = MainPaletteOptions();
+    o.mru = {};
+    const BitmapPtr img = PaletteSnapshot(BuildPaletteItems({.recording = true}), o, L"", AreaTab(Area::Capture), &rows);
+    CHECK(img && img->Height() > 200);
+    CHECK(rows.size() > 3 && rows[0] == FindCmd(CmdStopRecording)->title && rows[2] == FindCmd(CmdRegion)->title);
+    std::vector<std::wstring> searched;
+    const BitmapPtr search = PaletteSnapshot(BuildPaletteItems({}), o, L"quickprompt", -1, &searched);
+    CHECK(search && !searched.empty());
+    wchar_t out[MAX_PATH];
+    if (img && search && GetEnvironmentVariableW(L"ATHER_TEST_OUT", out, MAX_PATH)) {
+        SHCreateDirectoryExW(nullptr, out, nullptr);
+        CHECK(SavePng(*img, std::wstring(out) + L"\\palette-tabs.png"));
+        CHECK(SavePng(*search, std::wstring(out) + L"\\palette-search.png"));
+    }
 }

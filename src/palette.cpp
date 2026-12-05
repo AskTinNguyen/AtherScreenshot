@@ -6,25 +6,23 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <set>
 
 namespace ather {
 namespace {
 
 constexpr wchar_t kClass[] = L"AtherScreenshotPalette";
-constexpr int kWidth = 640, kInputH = 56, kRowH = 42, kMaxRows = 8, kPad = 8, kFooterH = 32, kEmptyH = 64;
+constexpr int kWidth = 640, kInputH = 56, kTabH = 40, kRowH = 42, kMaxRows = 8, kPad = 8, kFooterH = 32, kEmptyH = 64;
+constexpr COLORREF kPinnedIcon = RGB(255, 92, 80);  // a pinned row stops or steers something running
 constexpr UINT_PTR kCaretTimer = 1;
 constexpr wchar_t kIconFont[] = L"Segoe Fluent Icons";
 
-struct Match {
-    int item;  // -1: the "create" row
-    int score;
-    std::vector<int> pos;  // matched character positions in the title
-};
-
 struct State {
     HWND hwnd = nullptr;
-    std::vector<PaletteItem> items;
-    std::vector<Match> results;
+    PaletteModel model;  // items, tabs and the recently run keys
+    std::vector<PaletteMatch> results;
+    std::set<int> dimmed;  // tabs with nothing matching the search
+    int tab = 0;
     std::wstring query;
     int sel = 0, scroll = 0;
     POINT lastMouse{-1, -1};
@@ -38,110 +36,47 @@ struct State {
     HWND prevForeground = nullptr;
     float scale = 0;
     HFONT fInput = nullptr, fTitle = nullptr, fHint = nullptr, fIcon = nullptr, fIconBig = nullptr,
-          fFooter = nullptr, fBrand = nullptr;
+          fFooter = nullptr, fBrand = nullptr, fTab = nullptr;
 } g;
 
 int S(int v) { return Px(g.scale, v); }
-
-// ---- fuzzy matching ----
-
-bool IsWordStart(const std::wstring& t, size_t i) {
-    if (i == 0) return true;
-    wchar_t p = t[i - 1];
-    return !iswalnum(p) || (iswlower(p) && iswupper(t[i]));
-}
-
-int FuzzyPass(const std::wstring& q, const std::wstring& t, std::vector<int>* pos, bool smart) {
-    if (pos) pos->clear();
-    int score = 0, prev = -2;
-    size_t ti = 0;
-    for (wchar_t qc0 : q) {
-        const wchar_t qc = (wchar_t)towlower(qc0);
-        size_t found = std::wstring::npos;
-        if (smart) {
-            // Prefer continuing a run, then the start of a word, then any occurrence.
-            if (ti < t.size() && (int)ti == prev + 1 && towlower(t[ti]) == qc) found = ti;
-            for (size_t i = ti; found == std::wstring::npos && i < t.size(); ++i)
-                if (towlower(t[i]) == qc && IsWordStart(t, i)) found = i;
-        }
-        for (size_t i = ti; found == std::wstring::npos && i < t.size(); ++i)
-            if (towlower(t[i]) == qc) found = i;
-        if (found == std::wstring::npos) return -1;
-        score += 1;
-        if ((int)found == prev + 1) score += 6;
-        if (IsWordStart(t, found)) score += 8;
-        if (found == 0) score += 4;
-        score -= std::min<int>((int)(found - ti), 4);
-        prev = (int)found;
-        ti = found + 1;
-        if (pos) pos->push_back((int)found);
-    }
-    return score;
-}
-
-int Fuzzy(const std::wstring& q, const std::wstring& t, std::vector<int>* pos) {
-    int s = FuzzyPass(q, t, pos, true);
-    return s >= 0 ? s : FuzzyPass(q, t, pos, false);
-}
-
-// Keywords only match as word prefixes, so they don't make everything match everything.
-bool KeywordMatch(const std::wstring& q, const std::wstring& kw) {
-    for (size_t i = 0; i < kw.size(); ++i) {
-        if (i > 0 && kw[i - 1] != L' ') continue;
-        size_t k = 0;
-        while (k < q.size() && i + k < kw.size() && towlower(kw[i + k]) == towlower(q[k])) ++k;
-        if (k == q.size()) return true;
-    }
-    return false;
-}
+bool Tabbed() { return !g.prompt && !g.model.tabs.empty(); }
+bool Searching() { return !PaletteModel::Words(g.query).empty(); }
 
 void Filter() {
     g.results.clear();
+    g.dimmed.clear();
     g.sel = g.scroll = 0;
     if (g.prompt) return;  // a text prompt has no list
-    std::wstring q;
-    for (wchar_t c : g.query)
-        if (!iswspace(c)) q += c;
-    for (int i = 0; i < (int)g.items.size(); ++i) {
-        Match m{i, 0, {}};
-        if (!q.empty()) {
-            int s = Fuzzy(q, g.items[i].title, &m.pos);
-            if (s < 0) m.pos.clear();
-            if (KeywordMatch(q, g.items[i].keywords)) s = std::max(s, 6 + (int)q.size() * 3);
-            if (s < 0) continue;
-            m.score = s;
-        }
-        g.results.push_back(std::move(m));
-    }
-    if (!q.empty())
-        std::stable_sort(g.results.begin(), g.results.end(), [](const Match& a, const Match& b) { return a.score > b.score; });
-    if (g.opt.onCreate && !q.empty()) {  // offer the typed text itself unless an item already has that name
+    g.results = g.model.Rows(g.query, g.tab);
+    g.dimmed = g.model.Dimmed(g.query);
+    if (g.opt.onCreate && Searching()) {  // offer the typed text itself unless an item already has that name
         std::wstring typed = g.query;
         while (!typed.empty() && iswspace(typed.back())) typed.pop_back();
         while (!typed.empty() && iswspace(typed.front())) typed.erase(0, 1);
-        const bool exists = std::any_of(g.items.begin(), g.items.end(),
+        const bool exists = std::any_of(g.model.items.begin(), g.model.items.end(),
                                         [&](const PaletteItem& it) { return _wcsicmp(it.title.c_str(), typed.c_str()) == 0; });
-        if (!typed.empty() && !exists) g.results.insert(g.results.begin(), Match{-1, 0, {}});
+        if (!typed.empty() && !exists) g.results.insert(g.results.begin(), PaletteMatch{-1, 0, {}});
     }
-    g.sel = 0;
-    g.scroll = 0;
 }
 
 // ---- layout & paint ----
 
 int VisibleRows() { return std::min<int>((int)g.results.size(), kMaxRows); }
-int ListTop() { return S(kInputH) + 1; }
+int TabsTop() { return S(kInputH) + 1; }
+int ListTop() { return TabsTop() + (Tabbed() ? S(kTabH) : 0); }
 int ListH() { return g.results.empty() ? S(kEmptyH) : VisibleRows() * S(kRowH) + 2 * S(kPad); }
 int TotalH() { return ListTop() + ListH() + S(kFooterH); }
 
 void RebuildFonts() {
-    for (HFONT* f : {&g.fInput, &g.fTitle, &g.fHint, &g.fIcon, &g.fIconBig, &g.fFooter, &g.fBrand})
+    for (HFONT* f : {&g.fInput, &g.fTitle, &g.fHint, &g.fIcon, &g.fIconBig, &g.fFooter, &g.fBrand, &g.fTab})
         if (*f) DeleteObject(*f);
     g.fInput = MakeFont(S(18));
     g.fTitle = MakeFont(S(14));
     g.fHint = MakeFont(S(12));
     g.fFooter = MakeFont(S(12));
     g.fBrand = MakeEyebrowFont(S(11));
+    g.fTab = MakeFont(S(13), FW_SEMIBOLD);
     g.fIcon = MakeFont(S(16), FW_NORMAL, kIconFont);
     g.fIconBig = MakeFont(S(18), FW_NORMAL, kIconFont);
 }
@@ -174,9 +109,42 @@ void DrawHighlighted(HDC dc, const std::wstring& t, const std::vector<int>& pos,
     }
 }
 
-void Paint(HDC hdc) {
-    RECT rc;
-    GetClientRect(g.hwnd, &rc);
+// The tab strip's pills, left to right (measured with the tab font selected in `dc`).
+std::vector<RECT> TabRects(HDC dc) {
+    std::vector<RECT> r;
+    HGDIOBJ old = SelectObject(dc, g.fTab);
+    int x = S(14);
+    const int top = TabsTop() + S(6), bottom = TabsTop() + S(kTabH) - S(6);
+    for (const auto& t : g.model.tabs) {
+        SIZE sz{};
+        GetTextExtentPoint32W(dc, t.c_str(), (int)t.size(), &sz);
+        r.push_back({x, top, x + sz.cx + S(20), bottom});
+        x += sz.cx + S(20) + S(4);
+    }
+    SelectObject(dc, old);
+    return r;
+}
+
+void DrawTabs(HDC dc, const RECT& rc) {
+    const auto rects = TabRects(dc);
+    SelectObject(dc, g.fTab);
+    const bool searching = Searching();
+    for (size_t i = 0; i < rects.size(); ++i) {
+        const bool selected = !searching && (int)i == g.tab, dim = g.dimmed.count((int)i) > 0;
+        if (selected) FillRounded(dc, rects[i], S(7), theme::kSelected, theme::kBorder);
+        SetTextColor(dc, selected ? theme::kAccent : dim ? theme::kBorder : searching ? theme::kText : theme::kMuted);
+        RECT t = rects[i];
+        DrawTextW(dc, g.model.tabs[i].c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+    }
+    // Ctrl+1…5 jump to a tab: the hint sits at the strip's right end.
+    SelectObject(dc, g.fHint);
+    SetTextColor(dc, theme::kBorder);
+    RECT hr{rects.empty() ? 0 : rects.back().right, TabsTop(), rc.right - S(16), TabsTop() + S(kTabH)};
+    DrawTextW(dc, L"Ctrl+1…5", -1, &hr, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+    FillSolid(dc, {0, TabsTop() + S(kTabH) - 1, rc.right, TabsTop() + S(kTabH)}, theme::kBorder);
+}
+
+void Paint(HDC hdc, RECT rc) {
     HDC dc = CreateCompatibleDC(hdc);
     HBITMAP bb = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
     HGDIOBJ oldBmp = SelectObject(dc, bb);
@@ -209,6 +177,7 @@ void Paint(HDC hdc) {
     }
     if (g.caretOn) FillSolid(dc, {caretX + 1, ih / 2 - S(11), caretX + 1 + std::max(1, S(2)), ih / 2 + S(11)}, theme::kAccent);
     FillSolid(dc, {0, ih, rc.right, ih + 1}, theme::kBorder);
+    if (Tabbed()) DrawTabs(dc, rc);
 
     // Results
     const int top = ListTop() + S(kPad), rowH = S(kRowH);
@@ -216,16 +185,16 @@ void Paint(HDC hdc) {
         SelectObject(dc, g.fTitle);
         SetTextColor(dc, theme::kMuted);
         RECT er{0, ListTop(), rc.right, ListTop() + ListH()};
-        const std::wstring msg = g.prompt ? g.promptMessage : L"No matching commands";
+        const std::wstring msg = g.prompt ? g.promptMessage : (Tabbed() && !Searching()) ? L"Nothing here yet" : L"No matching commands";
         DrawTextW(dc, msg.c_str(), -1, &er, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     for (int r = 0; r < VisibleRows(); ++r) {
         const int idx = g.scroll + r;
         if (idx >= (int)g.results.size()) break;
-        const Match& m = g.results[idx];
+        const PaletteMatch& m = g.results[idx];
         PaletteItem created;
         if (m.item < 0) created = {-1, g.opt.createLabel + L" “" + g.query + L"”", L"↵", L"", 0xE710};
-        const PaletteItem& it = m.item < 0 ? created : g.items[m.item];
+        const PaletteItem& it = m.item < 0 ? created : g.model.items[m.item];
         const bool selected = idx == g.sel;
         RECT row{S(kPad), top + r * rowH, rc.right - S(kPad), top + (r + 1) * rowH};
         const int cy = (row.top + row.bottom) / 2;
@@ -235,7 +204,7 @@ void Paint(HDC hdc) {
         }
 
         SelectObject(dc, g.fIcon);
-        SetTextColor(dc, selected ? theme::kAccent : theme::kMuted);
+        SetTextColor(dc, it.pinned ? kPinnedIcon : selected ? theme::kAccent : theme::kMuted);
         RECT icr{row.left + S(10), row.top, row.left + S(34), row.bottom};
         DrawTextW(dc, &it.icon, 1, &icr, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
 
@@ -268,7 +237,7 @@ void Paint(HDC hdc) {
     SelectObject(dc, g.fFooter);
     SetTextColor(dc, theme::kMuted);
     RECT fr{S(18), fy, rc.right - S(18), rc.bottom};
-    DrawTextW(dc, g.prompt ? L"↵ save     esc cancel" : L"↑↓ navigate     ↵ run     esc close", -1, &fr,
+    DrawTextW(dc, g.prompt ? L"↵ save     esc cancel" : Tabbed() ? L"↑↓ navigate     ↵ run     tab switch tabs     esc close" : L"↑↓ navigate     ↵ run     esc close", -1, &fr,
               DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     // Brand mark: A⁵ + letter-spaced eyebrow, as in the Ather identity.
     SelectObject(dc, g.fBrand);
@@ -311,7 +280,12 @@ void Pick(int idx) {
         if (create) create(text);
         return;
     }
-    int id = g.items[g.results[idx].item].id;
+    const PaletteItem& item = g.model.items[g.results[idx].item];
+    const int id = item.id;
+    if (Tabbed() && !item.key.empty()) {
+        g.model.mru = PaletteModel::Ran(item.key, g.model.mru);
+        if (g.opt.onRan) g.opt.onRan(item.key);
+    }
     auto cb = g.onPick;
     HidePalette(true);
     if (cb) cb(id);
@@ -322,6 +296,23 @@ int RowAt(int y) {
     if (y < top) return -1;
     int idx = g.scroll + (y - top) / S(kRowH);
     return idx < g.scroll + VisibleRows() ? idx : -1;
+}
+
+void SelectTab(int t) {
+    if (!Tabbed() || t < 0 || t >= (int)g.model.tabs.size()) return;
+    g.tab = t;
+    g.query.clear();
+    Refresh(true);
+}
+
+int TabAt(POINT p) {
+    if (!Tabbed() || p.y < TabsTop() || p.y >= TabsTop() + S(kTabH)) return -1;
+    HDC dc = GetDC(g.hwnd);
+    const auto rects = TabRects(dc);
+    ReleaseDC(g.hwnd, dc);
+    for (size_t i = 0; i < rects.size(); ++i)
+        if (p.x >= rects[i].left && p.x < rects[i].right) return (int)i;
+    return -1;
 }
 
 void Move(int delta) {
@@ -373,7 +364,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     return 0;
                 case VK_UP: Move(-1); return 0;
                 case VK_DOWN: Move(1); return 0;
-                case VK_TAB: Move(GetKeyState(VK_SHIFT) < 0 ? -1 : 1); return 0;
+                case VK_TAB: {
+                    const int d = GetKeyState(VK_SHIFT) < 0 ? -1 : 1;
+                    const int n = (int)g.model.tabs.size();
+                    if (Tabbed() && g.query.empty()) SelectTab(((g.tab + d) % n + n) % n);  // Tab switches tabs
+                    else Move(d);
+                    return 0;
+                }
                 case VK_PRIOR: Move(-std::min(g.sel, kMaxRows)); return 0;
                 case VK_NEXT: Move(std::min((int)g.results.size() - 1 - g.sel, kMaxRows)); return 0;
                 case VK_BACK:
@@ -401,6 +398,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     if (ctrl) Move(-1);
                     return 0;
             }
+            if (ctrl && w >= '1' && w <= '9') SelectTab((int)w - '1');  // Ctrl+1…5 jump to a tab
             return 0;
         }
         case WM_CHAR:
@@ -421,6 +419,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         case WM_LBUTTONUP: {
+            if (const int t = TabAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)}); t >= 0) {
+                SelectTab(t);
+                return 0;
+            }
             int r = RowAt(GET_Y_LPARAM(l));
             if (r >= 0) Pick(r);
             return 0;
@@ -448,7 +450,9 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(h, &ps);
-            Paint(dc);
+            RECT rc;
+            GetClientRect(h, &rc);
+            Paint(dc, rc);
             EndPaint(h, &ps);
             return 0;
         }
@@ -482,7 +486,8 @@ void ShowPalette(std::vector<PaletteItem> items, std::function<void(int)> onPick
     }
     g.prompt = false;
     g.onSubmit = nullptr;
-    g.items = std::move(items);
+    g.model = PaletteModel{std::move(items), options.tabs, options.mru, options.recentTab};
+    g.tab = g.model.OpenTab();
     g.onPick = std::move(onPick);
     g.opt = options;
     g.query.clear();
@@ -495,7 +500,7 @@ void ShowTextPrompt(const std::wstring& message, const std::wstring& initial, st
     g.prompt = true;
     g.promptMessage = message;
     g.onSubmit = std::move(onSubmit);
-    g.items.clear();
+    g.model = {};
     g.onPick = nullptr;
     g.opt = {};
     g.query = initial;
@@ -538,5 +543,35 @@ void HidePalette(bool restoreFocus) {
 }
 
 bool PaletteVisible() { return g.hwnd && IsWindowVisible(g.hwnd); }
+
+BitmapPtr PaletteSnapshot(std::vector<PaletteItem> items, const PaletteOptions& options, const std::wstring& query, int tab,
+                          std::vector<std::wstring>* rows) {
+    if (PaletteVisible()) return nullptr;
+    const State saved = g;  // the window keeps its state; the snapshot borrows the drawing code
+    g.hwnd = nullptr;
+    g.prompt = false;
+    g.model = PaletteModel{std::move(items), options.tabs, options.mru, options.recentTab};
+    g.opt = options;
+    g.tab = tab >= 0 ? tab : g.model.OpenTab();
+    g.query = query;
+    g.caretOn = false;
+    g.scale = 1;
+    g.fInput = g.fTitle = g.fHint = g.fIcon = g.fIconBig = g.fFooter = g.fBrand = g.fTab = nullptr;
+    RebuildFonts();
+    Filter();
+    if (rows)
+        for (const auto& m : g.results) rows->push_back(m.item < 0 ? L"+" : g.model.items[m.item].title);
+    auto img = Bitmap::Create(S(kWidth), TotalH());
+    {
+        HDC screen = GetDC(nullptr);
+        MemDC dc(img->Handle(), screen);
+        Paint(dc, {0, 0, img->Width(), img->Height()});
+        ReleaseDC(nullptr, screen);
+    }
+    for (uint32_t* p = img->Bits(), *e = p + (size_t)img->Width() * img->Height(); p < e; ++p) *p |= 0xFF000000u;
+    for (HFONT f : {g.fInput, g.fTitle, g.fHint, g.fIcon, g.fIconBig, g.fFooter, g.fBrand, g.fTab}) DeleteObject(f);
+    g = saved;
+    return img;
+}
 
 }  // namespace ather
