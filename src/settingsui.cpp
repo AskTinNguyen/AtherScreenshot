@@ -207,6 +207,31 @@ void Window::Build() {
     add(Kind::Toggle, L"Meetings", L"MeetingEnhance", L"Enhance exported audio",
         L"Rumble filter, compression and even loudness, when an AI agent exports a meeting's audio", L"1");
 
+    header(L"Voice recorder");
+    {
+        const std::wstring name = host.recorderName ? host.recorderName() : L"";
+        Row* r = add(Kind::Action, L"Meetings", L"RecorderSetup", L"Voice recorder", L"", L"");
+        r->hint = name.empty() ? L"A Boya Notra Neo: its recordings arrive here as meetings, over Bluetooth"
+                               : name + L" · " + (host.recorderStatus ? host.recorderStatus() : L"");
+        r->get = [name] { return std::wstring(name.empty() ? L"Set up" : L"Set up a different recorder"); };
+        r->set = [this](const std::wstring&) {
+            if (host.setUpRecorder) host.setUpRecorder();
+        };
+        if (!name.empty()) {
+            Row* f = add(Kind::Action, L"Meetings", L"RecorderForget", L"Forget this recorder", L"So a coworker's can be set up on this PC", L"");
+            f->get = [] { return std::wstring(L"Forget"); };
+            f->set = [this](const std::wstring&) {
+                if (host.forgetRecorder) host.forgetRecorder();
+            };
+        }
+    }
+    {
+        Row* r = add(Kind::Choice, L"Meetings", L"RecorderMicGain", L"Recorder microphone", L"Kept on the recorder while it is connected", L"0");
+        r->choices = {{L"0", L"As set on the recorder"}, {L"24", L"Standard (24 dB)"}, {L"18", L"Lower (18 dB): for talking close or loud rooms"}};
+    }
+    add(Kind::Toggle, L"Meetings", L"RecorderCleanSound", L"Clean up the sound",
+        L"Each recording from it is played with the clean sound; the original is kept", L"1");
+
     header(L"Bug reports");
     add(Kind::Toggle, L"Bugs", L"VoiceCommands", L"Listen for “bug start” / “bug stop”",
         L"Then describe the bug and say “bug stop”. Keeps the microphone open; nothing leaves this PC", L"0");

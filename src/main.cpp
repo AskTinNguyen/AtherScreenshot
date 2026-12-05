@@ -42,12 +42,14 @@ using std::min;
 #include "meeting_store.h"
 #include "meeting_transcribe.h"
 #include "meetings_window.h"
+#include "neo_collector.h"
 #include "palette.h"
 #include "pin.h"
 #include "quickprompts.h"
 #include "quickprompts_win.h"
 #include "quickpromptsui.h"
 #include "recorder.h"
+#include "recorder_setup.h"
 #include "settings.h"
 #include "settingsui.h"
 #include "toast.h"
@@ -133,6 +135,8 @@ enum Cmd : int {
     CmdPauseMeeting,
     CmdMeetings,
     CmdOpenAudioToEdit,
+    CmdCollectRecorder,
+    CmdRecordOnRecorder,
     CmdInstallUpdate,  // tray and notification only: never from a link or the command line
     CmdExit,
     CmdRecentBase = 1000,
@@ -162,6 +166,8 @@ const CmdDef kCmds[] = {
     {CmdMarkMeeting, L"MarkMeetingMoment", L"Mark this moment in the meeting", L"meeting marker flag bookmark important highlight", 0xE7C1, L"Ctrl+Alt+Shift+M", false},
     {CmdPauseMeeting, L"PauseMeeting", L"Pause / resume meeting recording", L"meeting break hold continue audio", 0xE769, L"", false},
     {CmdMeetings, L"Meetings", L"Meetings (recordings, transcripts, audio editor)", L"meeting call transcript notes summary audio edit podcast library list play", 0xE8D6, L"", false},
+    {CmdCollectRecorder, L"CollectFromRecorder", L"Collect recordings from Boya Notra Neo: start / stop", L"boya neo notra voice recorder dictaphone bluetooth wireless mic microphone collect import sync meeting", 0xE702, L"", false},
+    {CmdRecordOnRecorder, L"RecordOnRecorder", L"Record on Boya Notra Neo: start / stop", L"boya neo notra voice recorder dictaphone bluetooth remote record start meeting", 0xE720, L"", false},
     {CmdOpenAudioToEdit, L"OpenAudioToEdit", L"Open audio to edit…", L"audio podcast voice memo m4a mp3 wav edit transcribe clean filler words import", 0xE8E5, L"", false},
     {CmdBugReport, L"BugReport", L"Bug report: start / stop", L"bug issue playtest report voice clip logs game qa", 0xEBE8, L"Ctrl+Alt+B", true},
     {CmdCopyLastBug, L"CopyLastBugReport", L"Copy last bug report", L"bug clipboard paste slack files clip logs", 0xE8C8, L"", false},
@@ -530,6 +536,9 @@ void ApplyEditorDefaults() {
     SetTranscribeHooks({[] { return g_settings.Raw(L"Meetings", L"MeetingLanguage", L""); }, [](const std::wstring& id) { OpenMeeting(id); }});
     SetMeetingsWindowHost({g_iconBig, [] { Execute(CmdRecordMeeting, false); }, [](const wchar_t* key) { return g_settings.Hotkey(key); },
                            [] { return g_settings.Raw(L"Meetings", L"MeetingTranscribe", L"1") != L"0"; }});
+    SetNeoCollectorHost({[](const wchar_t* key, const wchar_t* def) { return g_settings.Raw(L"Meetings", key, def); },
+                         [](const wchar_t* key, const std::wstring& v) { g_settings.WriteString(L"Meetings", key, v); },
+                         [] { ShowRecorderSetup(); }, [](const std::wstring& id) { ShowMeetingsWindow(id); }});
     if (MeetingStore::Shared().Root() != g_settings.CapturesFolder() + L"\\Meetings") {
         MeetingStore::Shared().SetCapturesFolder(g_settings.CapturesFolder());
         RetryMeetingMixes();
@@ -818,6 +827,15 @@ void StartRecord(RecordFormat fmt, bool followWindow = false) {
                 });
 }
 
+// The recorder's mic gain picked in Settings, sent to the recorder when it changes.
+void ApplyRecorderGain() {
+    static std::wstring applied = g_settings.Raw(L"Meetings", L"RecorderMicGain", L"0");
+    const std::wstring now = g_settings.Raw(L"Meetings", L"RecorderMicGain", L"0");
+    if (now == applied) return;
+    applied = now;
+    NeoSetMicGain(_wtoi(now.c_str()));
+}
+
 void OpenSettings() {
     SettingsUiHost h;
     h.settings = &g_settings;
@@ -826,6 +844,7 @@ void OpenSettings() {
     h.changed = [] {
         g_settings.Load(HotkeyDefs());
         ApplyEditorDefaults();
+        ApplyRecorderGain();
         if (!g_hotkeysSuspended) RegisterHotkeys();  // status shows inline in the window: no toast
     };
     h.suspendHotkeys = [](bool on) {
@@ -840,6 +859,10 @@ void OpenSettings() {
     h.getStartup = [] { return IsRunAtStartup(); };
     h.setStartup = [](bool on) { SetRunAtStartup(on); };
     h.openQuickPrompts = [] { OpenQuickPrompts(); };
+    h.recorderName = [] { return NeoHasDevice() ? NeoDeviceName() : std::wstring(); };
+    h.recorderStatus = [] { return NeoStatusText(); };
+    h.setUpRecorder = [] { ShowRecorderSetup(); };
+    h.forgetRecorder = [] { NeoForget(); };
     ShowSettingsWindow(h);
 }
 
@@ -932,7 +955,7 @@ const std::vector<std::pair<Area, std::vector<int>>>& Layout() {
         {Area::Record, {CmdRecordVideo, CmdRecordGif, CmdRecordWindow, CmdStopRecording, CmdPauseRecording, CmdBugReport,
                         CmdCopyLastBug, CmdOpenBugsFolder, CmdToggleSystemAudio, CmdToggleMic, CmdToggleClicks, CmdToggleKeys,
                         CmdToggleGamepad}},
-        {Area::Audio, {CmdRecordMeeting, CmdMarkMeeting, CmdPauseMeeting, CmdMeetings, CmdOpenAudioToEdit}},
+        {Area::Audio, {CmdRecordMeeting, CmdMarkMeeting, CmdPauseMeeting, CmdMeetings, CmdOpenAudioToEdit, CmdCollectRecorder, CmdRecordOnRecorder}},
         {Area::Prompts, {CmdInsertQuickPrompt, CmdOpenQuickPrompts, CmdNewQuickPrompt, CmdNewQuickPromptFromClipboard,
                          CmdToggleQuickPrompts, CmdToggleAgents, CmdCopyAgentSetup}},
         {Area::App, {CmdEditSettings, CmdReloadSettings, CmdCheckUpdates, CmdToggleStartup, CmdAbout, CmdExit, CmdPalette}},
@@ -1205,6 +1228,8 @@ void Execute(int id, bool deferCapture, bool untrusted) {
             break;
         case CmdMeetings: ShowMeetingsWindow(); break;
         case CmdOpenAudioToEdit: OpenAudioToEdit(); break;
+        case CmdCollectRecorder: NeoToggle(); break;
+        case CmdRecordOnRecorder: NeoToggleRecording(); break;
         case CmdRuler: StartRuler(); break;
         case CmdRegionRedact: StartRegion(After::Redact); break;
         case CmdRenameLast: {
@@ -1504,6 +1529,7 @@ CliRequest ParseCli(const std::vector<std::wstring>& args) {
         {L"open", CmdOpenLast},       {L"folder", CmdOpenFolder},     {L"quit", CmdExit},
         {L"exit", CmdExit},           {L"meeting", CmdRecordMeeting}, {L"mark", CmdMarkMeeting},
         {L"meetings", CmdMeetings},   {L"open-audio", CmdOpenAudioToEdit},
+        {L"neo", CmdCollectRecorder}, {L"neo-record", CmdRecordOnRecorder},
     };
     for (size_t i = 0; i < args.size(); ++i) {
         std::wstring a = LowerStr(args[i]);
@@ -1771,6 +1797,10 @@ void ShowTrayMenu() {
         add(id);
     sep();
     for (int id : {CmdRecordVideo, CmdRecordGif, CmdRecordWindow, CmdRecordMeeting}) add(id);
+    if (NeoHasDevice()) {
+        const std::wstring label = (NeoCollecting() ? L"Pause collecting from " : L"Collect from ") + NeoDeviceName();
+        AppendMenuW(menu, MF_STRING, CmdCollectRecorder, label.c_str());
+    }
     sep();
     for (int id : {CmdPalette, CmdHistory, CmdMeetings, CmdOpenFolder, CmdEditLast, CmdOpenImage, CmdUploadLast, CmdOpenQuickPrompts}) add(id);
     sep();
@@ -2026,6 +2056,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                    L" for commands");
     }
     ShowQuickPromptsWelcomeOnce();
+    NeoRestore();  // keeps collecting from this PC's voice recorder, if it was
     RefreshInstallRecord();  // after an update (or if a launch raced the updated copy): the version in Apps & features
     if (justUpdated) {
         Notify(L"Updated to Ather Screenshot " ATHER_VERSION_WSTR, L"Your settings, captures and gallery are just as you left them.");
@@ -2498,6 +2529,12 @@ ATHER_TEST(palette_meeting_commands_live_on_the_audio_tab) {
     CHECK_EQ(ParseCli({L"mark"}).cmd, (int)CmdMarkMeeting);
     CHECK_EQ(ParseCli({L"meetings"}).cmd, (int)CmdMeetings);
     CHECK_EQ(ParseCli({L"open-audio"}).cmd, (int)CmdOpenAudioToEdit);
+    CHECK_EQ(ParseCli({L"neo"}).cmd, (int)CmdCollectRecorder);
+    CHECK_EQ(ParseCli({L"neo-record"}).cmd, (int)CmdRecordOnRecorder);
+    CHECK(std::find(audio.begin(), audio.end(), KeyOf(CmdCollectRecorder)) != audio.end());
+    // Collecting runs in the background all the time: never pinned, whatever else is running.
+    for (const PaletteModel* pm : {&m, &rec})
+        for (const auto& it : pm->items) CHECK(!(it.pinned && (it.id == CmdCollectRecorder || it.id == CmdRecordOnRecorder)));
     CHECK(std::find(audio.begin(), audio.end(), KeyOf(CmdMeetings)) != audio.end());
     CHECK(std::find(audio.begin(), audio.end(), KeyOf(CmdOpenAudioToEdit)) != audio.end());
 }
@@ -2518,7 +2555,7 @@ ATHER_TEST(meeting_settings_rows) {
     const BitmapPtr img = SettingsSnapshot(h, L"meeting", &shown);
     CHECK(img);
     for (const wchar_t* row : {L"Meetings", L"Record everyone else (system audio)", L"Others' sound from", L"Record me (microphone)", L"Microphone", L"Transcribe after recording", L"Transcript language", L"Offer to record when a call starts",
-                               L"Enhance exported audio", L"Record meeting audio: start / stop", L"Mark this moment in the meeting"})
+                               L"Enhance exported audio", L"Voice recorder", L"Recorder microphone", L"Clean up the sound", L"Record meeting audio: start / stop", L"Mark this moment in the meeting"})
         CHECK(std::find(shown.begin(), shown.end(), row) != shown.end());
     wchar_t out[MAX_PATH];
     if (img && GetEnvironmentVariableW(L"ATHER_TEST_OUT", out, MAX_PATH)) {

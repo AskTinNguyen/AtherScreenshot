@@ -19,6 +19,11 @@ struct SettingsUiHost {
     std::function<bool()> getStartup;
     std::function<void(bool)> setStartup;
     std::function<void()> openQuickPrompts;
+    // The voice recorder (Boya Notra Neo): its name ("" before one is set up) and status line, setup and forget.
+    std::function<std::wstring()> recorderName;
+    std::function<std::wstring()> recorderStatus;
+    std::function<void()> setUpRecorder;
+    std::function<void()> forgetRecorder;
 };
 
 // Native settings window: search, toggles, choices, inline text/number fields, folder picker and a
