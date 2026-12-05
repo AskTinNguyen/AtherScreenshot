@@ -6897,10 +6897,11 @@ ATHER_TEST(video_editor_loop) {
     CHECK(e->loop);
     // Waits for `done` (up to 10 s: a runner without a GPU starts playing slowly, more so after the clips change),
     // then a moment more so a round in progress settles.
+    std::string diag;
     auto waitFor = [&](const std::function<bool()>& done) {
         for (int i = 0; i < 200 && !done(); ++i) Pump(50);
         Pump(150);
-        test::Note("loops " + std::to_string(e->loops) + ", now " + std::to_string(e->Now()) + ", playing " + std::to_string(e->playing));
+        test::Note("loops " + std::to_string(e->loops) + ", now " + std::to_string(e->Now()) + ", playing " + std::to_string(e->playing) + diag);
     };
     // Round the trim 0.3–0.9.
     e->edit.trimStart = 0.3;
@@ -6931,7 +6932,7 @@ ATHER_TEST(video_editor_loop) {
             lastPP = e->player->Playing();
             Pump(20);
         }
-        test::Note("diag: last player now " + std::to_string(lastT) + ", player playing " + std::to_string(lastPP) + ", duration " +
+        diag = (" diag: playing " + std::to_string(e->playing) + ", last player now " + std::to_string(lastT) + ", player playing " + std::to_string(lastPP) + ", duration " +
                    std::to_string(e->duration) + ", loop " + std::to_string(e->LoopRange().first) + "-" + std::to_string(e->LoopRange().second) +
                    ", clip1 out " + std::to_string(e->edit.clips.back().out) + ", loops " + std::to_string(e->loops));
     }

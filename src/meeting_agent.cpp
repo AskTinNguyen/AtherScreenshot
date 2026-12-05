@@ -840,6 +840,7 @@ ATHER_TEST(meeting_agent_tools_match_the_mac) {
         CHECK(st["structuredContent"]["how_to_set_up"].IsString());
         CHECK(Call(tools, "collect_from_recorder", "{}")["isError"].Bool());
     }
+    g_settings = nullptr;  // `s` goes away with this test
 }
 
 // AudioLibraryTests testAgentToolsListAndOrganize and testOrganizeNeedsExactRecordings.
@@ -888,6 +889,7 @@ ATHER_TEST(meeting_agent_lists_and_organizes) {
     CHECK(Find(Json::Parse("{}"), &err).has_value());
 
     store.SetCapturesFolder(before.size() > 9 ? before.substr(0, before.size() - 9) : captures);
+    g_settings = nullptr;  // `s` goes away with this test
 }
 
 }  // namespace ather
