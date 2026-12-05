@@ -9,6 +9,8 @@
 #include <cwctype>
 
 #include "logo.h"
+#include "meeting_recorder.h"
+#include "meeting_transcribe.h"
 #include "output.h"
 #include "settings.h"
 #include "toast.h"
@@ -184,6 +186,52 @@ void Window::Build() {
     add(Kind::Number, L"Recording", L"GamepadOpacity", L"Controller opacity", L"Percent: lower lets the video show through", L"100", 10, 100);
     add(Kind::Toggle, L"Recording", L"GpuCapture", L"GPU capture", L"Windows.Graphics.Capture; off = classic GDI", L"1");
 
+    header(L"Meetings");
+    add(Kind::Toggle, L"Meetings", L"MeetingSystemAudio", L"Record everyone else (system audio)", L"What you hear in the call, from every app but this one", L"1");
+    {
+        Row* r = add(Kind::Choice, L"Meetings", L"MeetingApp", L"Others' sound from", L"Only this app's sound (Zoom, Teams, a browser…)", L"");
+        r->choices = MeetingAppChoices(host.settings->Raw(L"Meetings", L"MeetingApp", L""));
+    }
+    add(Kind::Toggle, L"Meetings", L"MeetingMicrophone", L"Record me (microphone)", L"Your voice, on its own track", L"1");
+    {
+        Row* r = add(Kind::Choice, L"Meetings", L"MeetingMicDevice", L"Microphone", L"Headset, webcam or USB microphone", L"");
+        r->choices = MeetingMicrophones(host.settings->Raw(L"Meetings", L"MeetingMicDevice", L""));
+    }
+    add(Kind::Toggle, L"Meetings", L"MeetingTranscribe", L"Transcribe after recording", L"On this PC, with Windows speech recognition; nothing is sent anywhere", L"1");
+    {
+        Row* r = add(Kind::Choice, L"Meetings", L"MeetingLanguage", L"Transcript language", L"The language people speak in your meetings", L"");
+        r->choices = MeetingLanguages();
+    }
+    add(Kind::Toggle, L"Meetings", L"MeetingDetect", L"Offer to record when a call starts",
+        L"Zoom, Teams, Meet, Slack… using the microphone (only which app uses it is read, never any sound)", L"1");
+    add(Kind::Toggle, L"Meetings", L"MeetingEnhance", L"Enhance exported audio",
+        L"Rumble filter, compression and even loudness, when an AI agent exports a meeting's audio", L"1");
+
+    header(L"Voice recorder");
+    {
+        const std::wstring name = host.recorderName ? host.recorderName() : L"";
+        Row* r = add(Kind::Action, L"Meetings", L"RecorderSetup", L"Voice recorder", L"", L"");
+        r->hint = name.empty() ? L"A Boya Notra Neo: its recordings arrive here as meetings, over Bluetooth"
+                               : name + L" · " + (host.recorderStatus ? host.recorderStatus() : L"");
+        r->get = [name] { return std::wstring(name.empty() ? L"Set up" : L"Set up a different recorder"); };
+        r->set = [this](const std::wstring&) {
+            if (host.setUpRecorder) host.setUpRecorder();
+        };
+        if (!name.empty()) {
+            Row* f = add(Kind::Action, L"Meetings", L"RecorderForget", L"Forget this recorder", L"So a coworker's can be set up on this PC", L"");
+            f->get = [] { return std::wstring(L"Forget"); };
+            f->set = [this](const std::wstring&) {
+                if (host.forgetRecorder) host.forgetRecorder();
+            };
+        }
+    }
+    {
+        Row* r = add(Kind::Choice, L"Meetings", L"RecorderMicGain", L"Recorder microphone", L"Kept on the recorder while it is connected", L"0");
+        r->choices = {{L"0", L"As set on the recorder"}, {L"24", L"Standard (24 dB)"}, {L"18", L"Lower (18 dB): for talking close or loud rooms"}};
+    }
+    add(Kind::Toggle, L"Meetings", L"RecorderCleanSound", L"Clean up the sound",
+        L"Each recording from it is played with the clean sound; the original is kept", L"1");
+
     header(L"Bug reports");
     add(Kind::Toggle, L"Bugs", L"VoiceCommands", L"Listen for “bug start” / “bug stop”",
         L"Then describe the bug and say “bug stop”. Keeps the microphone open; nothing leaves this PC", L"0");
@@ -206,6 +254,18 @@ void Window::Build() {
     add(Kind::Toggle, L"AiAgents", L"AllowAgents", L"Allow AI agents (MCP)",
         L"Claude Code, Codex and other agents on this PC can take screenshots, record and search the gallery", L"0");
     add(Kind::Number, L"AiAgents", L"AgentPort", L"Agent port", L"Local port for agents (127.0.0.1 only)", L"47821", 1024, 65535);
+    if (host.agentApps) {
+        int n = 0;
+        for (const auto& a : host.agentApps()) {
+            Row* r = add(Kind::Action, L"AiAgents", (L"Connect" + std::to_wstring(++n)).c_str(), L"", L"", L"");
+            r->label = a.label;
+            r->hint = a.hint;
+            r->get = [b = a.button] { return b; };
+            r->set = [p = a.press](const std::wstring&) {
+                if (p) p();
+            };
+        }
+    }
 
     header(L"QuickPrompts");
     {
@@ -420,9 +480,17 @@ void Window::Click(POINT p, bool right) {
     }
     switch (r.kind) {
         case Kind::Toggle: Write(i, r.value == L"1" ? L"0" : L"1"); break;
-        case Kind::Action:
-            if (r.set) r.set(L"");
+        case Kind::Action: {
+            const auto press = r.set;  // a copy: the rows are built again after it
+            if (press) press(L"");
+            if (g_win == this && hwnd) {  // the button's state (Connect → Disconnect) and labels follow
+                hover = -1;
+                Build();
+                Load();
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             break;
+        }
         case Kind::Choice: ShowChoices(i); break;
         case Kind::Folder:
             if (PtInRect(&r.browse, p)) PickFolder(i);

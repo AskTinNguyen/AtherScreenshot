@@ -894,6 +894,14 @@ public:
     int Rate() const { return rate_; }
     int Channels() const { return ch_; }
     bool Seek(double t) { return SetPosition(reader_.Get(), t); }
+    double Duration() const {
+        PROPVARIANT v;
+        PropVariantInit(&v);
+        double d = 0;
+        if (SUCCEEDED(reader_->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &v)) && v.vt == VT_UI8) d = v.uhVal.QuadPart / kTicks;
+        PropVariantClear(&v);
+        return d;
+    }
     // One decoded buffer and its start time; false at the end.
     bool Read(std::vector<float>& out, double* t) {
         for (;;) {
@@ -1176,6 +1184,35 @@ private:
 bool AudioDecodes(const std::wstring& path) {
     AudioReader r;
     return r.Open(path);
+}
+
+struct AudioFileReader::Impl {
+    AudioReader r;
+};
+AudioFileReader::AudioFileReader() : p_(std::make_unique<Impl>()) {}
+AudioFileReader::~AudioFileReader() = default;
+bool AudioFileReader::Open(const std::wstring& path) { return p_->r.Open(path); }
+int AudioFileReader::Rate() const { return p_->r.Rate(); }
+int AudioFileReader::Channels() const { return p_->r.Channels(); }
+double AudioFileReader::Duration() const { return p_->r.Duration(); }
+bool AudioFileReader::Seek(double t) { return p_->r.Seek(t); }
+bool AudioFileReader::Read(std::vector<float>& out, double* t) {
+    double at = 0;
+    const bool ok = p_->r.Read(out, &at);
+    if (t) *t = at;
+    return ok;
+}
+
+bool DecodeAudio(const std::wstring& path, int* rate, int* channels, std::vector<float>* samples) {
+    AudioReader r;
+    if (!r.Open(path)) return false;
+    *rate = r.Rate();
+    *channels = r.Channels();
+    samples->clear();
+    std::vector<float> buf;
+    double t = 0;
+    while (r.Read(buf, &t)) samples->insert(samples->end(), buf.begin(), buf.end());
+    return true;
 }
 
 // ---------- TimeStretch ----------
@@ -2269,6 +2306,51 @@ ISpRecognizer* NewSpeechRecognizer(std::wstring* error) {
     return rec.Detach();
 }
 
+ISpRecognizer* NewSpeechRecognizer(const std::wstring& language, std::wstring* locale, std::wstring* error) {
+    if (language.empty()) {
+        ISpRecognizer* r = NewSpeechRecognizer(error);
+        if (r && locale) {
+            // The default recognizer's language, as a tag.
+            ComPtr<ISpObjectToken> tok;
+            ComPtr<ISpDataKey> attrs;
+            LPWSTR lang = nullptr;
+            if (SUCCEEDED(r->GetRecognizer(&tok)) && SUCCEEDED(tok->OpenKey(L"Attributes", &attrs)) && SUCCEEDED(attrs->GetStringValue(L"Language", &lang)) && lang) {
+                wchar_t name[LOCALE_NAME_MAX_LENGTH];
+                if (LCIDToLocaleName(wcstoul(lang, nullptr, 16), name, LOCALE_NAME_MAX_LENGTH, 0)) *locale = name;
+                CoTaskMemFree(lang);
+            }
+        }
+        return r;
+    }
+    const LCID lcid = LocaleNameToLCID(language.c_str(), 0);
+    ComPtr<ISpRecognizer> rec;
+    ComPtr<ISpObjectTokenCategory> cat;
+    ComPtr<IEnumSpObjectTokens> found;
+    ComPtr<ISpObjectToken> token;
+    ULONG n = 0;
+    wchar_t want[32];
+    swprintf_s(want, L"Language=%X", (unsigned)LANGIDFROMLCID(lcid));
+    HRESULT hr = lcid ? CoCreateInstance(CLSID_SpInprocRecognizer, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&rec)) : E_INVALIDARG;
+    if (SUCCEEDED(hr)) hr = CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&cat));
+    if (SUCCEEDED(hr)) hr = cat->SetId(SPCAT_RECOGNIZERS, FALSE);
+    if (SUCCEEDED(hr)) hr = cat->EnumTokens(want, nullptr, &found);
+    if (SUCCEEDED(hr)) hr = found->GetCount(&n);
+    if (SUCCEEDED(hr) && !n) hr = E_FAIL;
+    if (SUCCEEDED(hr)) hr = found->Next(1, &token, nullptr);
+    if (SUCCEEDED(hr)) hr = rec->SetRecognizer(token.Get());
+    if (FAILED(hr)) {
+        if (error) {
+            wchar_t name[128] = L"";
+            if (!lcid || !GetLocaleInfoEx(language.c_str(), LOCALE_SLOCALIZEDDISPLAYNAME, name, 128)) wcscpy_s(name, language.c_str());
+            *error = std::wstring(L"Windows has no speech recognizer for ") + name + L" on this PC, and meetings are never sent to a server. Pick another "
+                     L"language in Settings › Meetings, or add that language's speech recognition in Windows Settings › Time & language › Speech.";
+        }
+        return nullptr;
+    }
+    if (locale) *locale = language;
+    return rec.Detach();
+}
+
 namespace {
 
 void ClearEvent(SPEVENT& ev) {
@@ -2277,14 +2359,18 @@ void ClearEvent(SPEVENT& ev) {
     ev = {};
 }
 
-// SAPI dictation over a 16 kHz mono WAV file. Word times are relative to the file, plus `offset`.
-bool TranscribeWav(const std::wstring& wav, double offset, std::vector<CaptionWord>* words, std::wstring* error) {
+}  // namespace
+
+bool TranscribeWav(const std::wstring& wav, double offset, std::vector<CaptionWord>* words, std::wstring* error, const std::wstring& language,
+                   std::wstring* locale, const std::function<bool()>& cancelled) {
     ComPtr<ISpRecognizer> rec;
-    rec.Attach(NewSpeechRecognizer(nullptr));
+    std::wstring why;
+    rec.Attach(NewSpeechRecognizer(language, locale, &why));
     if (!rec) {
         if (error)
-            *error = L"Auto captions use Windows speech recognition, which isn't installed for your language. Add a speech pack in "
-                     L"Settings › Time & language › Speech, or add captions by hand with T.";
+            *error = !language.empty() ? why
+                                       : L"Auto captions use Windows speech recognition, which isn't installed for your language. Add a speech pack in "
+                                         L"Settings › Time & language › Speech, or add captions by hand with T.";
         return false;
     }
     ComPtr<ISpStream> stream;
@@ -2307,8 +2393,12 @@ bool TranscribeWav(const std::wstring& wav, double offset, std::vector<CaptionWo
         return false;
     }
     bool done = false;
-    const ULONGLONG deadline = GetTickCount64() + 10 * 60 * 1000;
+    // Dictation runs faster than real time; allow an hour's recording its own time again, at least ten minutes.
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    const double seconds = GetFileAttributesExW(wav.c_str(), GetFileExInfoStandard, &fa) ? (double)fa.nFileSizeLow / 32000 + (double)fa.nFileSizeHigh * 134217.728 : 0;
+    const ULONGLONG deadline = GetTickCount64() + std::max<ULONGLONG>(10 * 60 * 1000, (ULONGLONG)(seconds * 1000));
     while (!done && GetTickCount64() < deadline) {
+        if (cancelled && cancelled()) break;
         if (ctx->WaitForNotifyEvent(2000) != S_OK) continue;
         SPEVENT ev{};
         ULONG got = 0;
@@ -2340,8 +2430,6 @@ bool TranscribeWav(const std::wstring& wav, double offset, std::vector<CaptionWo
     rec->SetRecoState(SPRST_INACTIVE);
     return true;
 }
-
-}  // namespace
 
 bool Transcribe(const Sequence& s, double from, double to, std::vector<Caption>* out, std::wstring* error) {
     SequenceAudio audio(s, from, to, 16000, 1);

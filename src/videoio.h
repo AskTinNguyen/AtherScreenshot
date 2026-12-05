@@ -190,6 +190,31 @@ bool Transcribe(const Sequence& s, double from, double to, std::vector<Caption>*
 // Windows speech recognition (SAPI): an in-process recognizer with the default engine, for Transcribe and the bug
 // reports' voice commands (bugreport.cpp). Null when none is installed, with `error` saying how to add one. AddRef'd.
 ISpRecognizer* NewSpeechRecognizer(std::wstring* error);
+// A file's first sound stream in pieces, as interleaved float at its own rate and channel count (files too long to
+// decode at once: an hour of meeting is over a gigabyte as float). Blocking; one thread at a time.
+class AudioFileReader {
+public:
+    AudioFileReader();
+    ~AudioFileReader();
+    bool Open(const std::wstring& path);
+    int Rate() const;
+    int Channels() const;
+    double Duration() const;  // seconds; 0 when unknown
+    bool Seek(double t);
+    bool Read(std::vector<float>& out, double* t = nullptr);  // the next piece and its start time; false at the end
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+// The first sound stream of a file, decoded whole to interleaved float at its own rate and channel count. Blocking.
+bool DecodeAudio(const std::wstring& path, int* rate, int* channels, std::vector<float>* samples);
+// A recognizer for `language` (a tag like "vi-VN"; empty: the default one). `locale` gets the tag it recognizes. Null when
+// Windows has none for it, with `error` saying so.
+ISpRecognizer* NewSpeechRecognizer(const std::wstring& language, std::wstring* locale, std::wstring* error);
+// SAPI dictation over a 16 kHz mono WAV file. Word times are relative to the file, plus `offset`. Blocking (COM initialized).
+bool TranscribeWav(const std::wstring& wav, double offset, std::vector<CaptionWord>* words, std::wstring* error, const std::wstring& language = {},
+                   std::wstring* locale = nullptr, const std::function<bool()>& cancelled = {});
 // 16-bit mono PCM as a WAV file.
 bool WriteWav16(const std::wstring& path, const std::vector<int16_t>& pcm, int rate, bool temporary = true);
 

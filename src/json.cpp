@@ -1,14 +1,19 @@
 #include "json.h"
 
+#ifdef _WIN32
 #include "common.h"
+#endif
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace ather {
 
+#ifdef _WIN32
 std::string ToUtf8(const std::wstring& w) {
     if (w.empty()) return {};
     const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -24,6 +29,45 @@ std::wstring FromUtf8(const std::string& s) {
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
     return w;
 }
+#else
+// Elsewhere (the pure parts' tests on Linux): UTF-32 wchar_t.
+std::string ToUtf8(const std::wstring& w) {
+    std::string o;
+    for (wchar_t wc : w) {
+        const uint32_t cp = (uint32_t)wc;
+        if (cp < 0x80) {
+            o += (char)cp;
+        } else if (cp < 0x800) {
+            o += (char)(0xC0 | cp >> 6);
+            o += (char)(0x80 | (cp & 63));
+        } else if (cp < 0x10000) {
+            o += (char)(0xE0 | cp >> 12);
+            o += (char)(0x80 | ((cp >> 6) & 63));
+            o += (char)(0x80 | (cp & 63));
+        } else {
+            o += (char)(0xF0 | cp >> 18);
+            o += (char)(0x80 | ((cp >> 12) & 63));
+            o += (char)(0x80 | ((cp >> 6) & 63));
+            o += (char)(0x80 | (cp & 63));
+        }
+    }
+    return o;
+}
+
+std::wstring FromUtf8(const std::string& s) {
+    std::wstring w;
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = (unsigned char)s[i];
+        const int n = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        uint32_t cp = n == 1 ? c : n == 2 ? (c & 0x1F) : n == 3 ? (c & 0x0F) : (c & 0x07);
+        for (int k = 1; k < n && i + k < s.size(); ++k) cp = cp << 6 | ((unsigned char)s[i + k] & 0x3F);
+        w += (wchar_t)cp;
+        i += n;
+    }
+    return w;
+}
+#define sprintf_s(buf, ...) snprintf(buf, sizeof(buf), __VA_ARGS__)
+#endif
 
 Json::Json(int64_t v) : type_(Type::Number), s_(std::to_string(v)) {}
 Json::Json(uint64_t v) : type_(Type::Number), s_(std::to_string(v)) {}
@@ -97,6 +141,26 @@ void Json::Set(const std::string& key, Json v) {
     obj_.emplace_back(key, std::move(v));
 }
 
+void Json::Put(const std::string& key, Json v) {
+    if (type_ != Type::Object) *this = Object();
+    for (auto& [k, val] : obj_)
+        if (k == key) {
+            val = std::move(v);
+            return;
+        }
+    obj_.emplace_back(key, std::move(v));
+}
+
+void Json::Remove(const std::string& key) {
+    obj_.erase(std::remove_if(obj_.begin(), obj_.end(), [&](const auto& kv) { return kv.first == key; }), obj_.end());
+}
+
+void Json::SortKeys() {
+    if (type_ == Type::Object) std::stable_sort(obj_.begin(), obj_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto& v : arr_) v.SortKeys();
+    for (auto& kv : obj_) kv.second.SortKeys();
+}
+
 // ---- writing ----
 
 static void DumpString(std::string& out, const std::string& s) {
@@ -153,6 +217,37 @@ void Json::DumpTo(std::string& out) const {
 std::string Json::Dump() const {
     std::string out;
     DumpTo(out);
+    return out;
+}
+
+void Json::DumpPrettyTo(std::string& out, int depth) const {
+    const std::string pad((size_t)(depth + 1) * 2, ' '), end((size_t)depth * 2, ' ');
+    if (type_ == Type::Array && !arr_.empty()) {
+        out += "[\n";
+        for (size_t i = 0; i < arr_.size(); ++i) {
+            out += pad;
+            arr_[i].DumpPrettyTo(out, depth + 1);
+            out += i + 1 < arr_.size() ? ",\n" : "\n";
+        }
+        out += end + "]";
+    } else if (type_ == Type::Object && !obj_.empty()) {
+        out += "{\n";
+        for (size_t i = 0; i < obj_.size(); ++i) {
+            out += pad;
+            DumpString(out, obj_[i].first);
+            out += " : ";
+            obj_[i].second.DumpPrettyTo(out, depth + 1);
+            out += i + 1 < obj_.size() ? ",\n" : "\n";
+        }
+        out += end + "}";
+    } else {
+        DumpTo(out);
+    }
+}
+
+std::string Json::DumpPretty() const {
+    std::string out;
+    DumpPrettyTo(out, 0);
     return out;
 }
 

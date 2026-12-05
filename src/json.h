@@ -30,6 +30,8 @@ public:
     // Returns Null on malformed input and sets *ok = false.
     static Json Parse(const std::string& text, bool* ok = nullptr);
     std::string Dump() const;
+    // Indented by two spaces, `"key" : value`, as the Mac's JSONEncoder writes with .prettyPrinted.
+    std::string DumpPretty() const;
 
     Type type() const { return type_; }
     bool IsNull() const { return type_ == Type::Null; }
@@ -57,6 +59,9 @@ public:
     const Json& operator[](const char* key) const;  // Null if missing
     bool Has(const char* key) const;
     void Set(const std::string& key, Json v);  // appends (no duplicate check: callers build fresh objects)
+    void Put(const std::string& key, Json v);  // replaces the key's value, or appends it
+    void Remove(const std::string& key);
+    void SortKeys();                           // every object, recursively (the Mac writes .sortedKeys)
     const std::vector<std::pair<std::string, Json>>& Members() const { return obj_; }
 
 private:
@@ -66,6 +71,7 @@ private:
     std::vector<Json> arr_;
     std::vector<std::pair<std::string, Json>> obj_;
     void DumpTo(std::string& out) const;
+    void DumpPrettyTo(std::string& out, int depth) const;
     friend class JsonParser;
 };
 

@@ -183,7 +183,11 @@ HWND StartUiDispatcher() {
     wc.lpszClassName = L"AtherScreenshotDispatch";
     RegisterClassW(&wc);
     HWND h = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
-    if (h) SetUiWindow(h);
+    if (h) {
+        // Tests start their own; when one stops, work goes back to the dispatcher that was running before it.
+        SetPropW(h, L"AtherPreviousUi", g_uiWindow);
+        SetUiWindow(h);
+    }
     return h;
 }
 
@@ -192,7 +196,8 @@ void StopUiDispatcher(HWND h) {
     // Run what's still queued, then stop accepting work.
     MSG msg;
     while (PeekMessageW(&msg, h, WM_APP_RUN, WM_APP_RUN, PM_REMOVE)) DispatchMessageW(&msg);
-    if (g_uiWindow == h) g_uiWindow = nullptr;
+    HWND previous = (HWND)RemovePropW(h, L"AtherPreviousUi");
+    if (g_uiWindow == h) g_uiWindow = previous && IsWindow(previous) ? previous : nullptr;
     DestroyWindow(h);
 }
 
