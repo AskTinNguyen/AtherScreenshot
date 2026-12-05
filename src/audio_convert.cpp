@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -423,6 +424,7 @@ ATHER_TEST(audio_convert_converts_to_wav_flac_and_m4a) {
     CHECK(WriteAac(src, b, nullptr));
     const bool flac = FlacAvailable();
     test::Note(flac ? "FLAC can be written here" : "no FLAC encoder here: FLAC is not offered");
+    std::printf("        flac encoder: %s\n", flac ? "available" : "missing");
     for (AudioFormat f : {AudioFormat::Wav, AudioFormat::Flac, AudioFormat::M4a}) {
         if (f == AudioFormat::Flac && !flac) continue;
         const std::wstring dst = dir + L"\\converted." + AudioFormatKey(f);

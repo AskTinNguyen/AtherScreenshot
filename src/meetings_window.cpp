@@ -2,6 +2,8 @@
 
 #include "audio_convert.h"
 #include "meeting_cleanup.h"
+#include "ogg_opus.h"
+#include "opus_decode.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -2054,7 +2056,44 @@ void OpenAudioToEdit(HWND owner) {
         });
 }
 
+// An Ogg Opus file (a voice recorder's): decoded here (Windows has no Ogg reader), its bytes kept as recorder.ogg.
+static bool ImportOggFile(const std::wstring& path, Meeting& m, std::wstring* error) {
+    PcmBuffer pcm;
+    if (!DecodeOggOpus(path, &pcm, error)) return false;
+    SHCreateDirectoryExW(nullptr, m.folder.c_str(), nullptr);
+    if (!WriteAac(m.AudioPath(), pcm, error)) return false;
+    m.duration = pcm.Seconds();
+    return true;
+}
+
 bool ImportAudioFile(const std::wstring& path, const std::wstring& folder, bool transcribe, Meeting* out, std::wstring* error) {
+    std::string head(4, '\0');
+    if (HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); f != INVALID_HANDLE_VALUE) {
+        DWORD got = 0;
+        if (!ReadFile(f, head.data(), 4, &got, nullptr) || got != 4) head.clear();
+        CloseHandle(f);
+    }
+    if (LooksLikeOgg(head)) {
+        Meeting m;
+        m.id = NewUuid();
+        m.title = Stem(path);
+        if (TrimText(m.title).empty()) m.title = L"Audio";
+        m.created = FileCreated(path);
+        m.hasOthers = true;
+        m.imported = true;
+        m.transcript = transcribe ? TranscriptState::Pending : TranscriptState::None;
+        m.folder = folder;
+        if (!ImportOggFile(path, m, error)) {
+            RemoveDirectoryW(folder.c_str());
+            return false;
+        }
+        if (!MeetingStore::Write(m)) {
+            if (error) *error = L"Can't write meeting.json in " + folder + L".";
+            return false;
+        }
+        *out = m;
+        return true;
+    }
     AudioFileReader probe;
     if (!probe.Open(path)) {
         if (error) *error = L"It has no sound Windows can read.";
