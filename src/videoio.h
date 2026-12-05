@@ -190,6 +190,8 @@ bool Transcribe(const Sequence& s, double from, double to, std::vector<Caption>*
 // Windows speech recognition (SAPI): an in-process recognizer with the default engine, for Transcribe and the bug
 // reports' voice commands (bugreport.cpp). Null when none is installed, with `error` saying how to add one. AddRef'd.
 ISpRecognizer* NewSpeechRecognizer(std::wstring* error);
+// The first sound stream of a file, decoded whole to interleaved float at its own rate and channel count. Blocking.
+bool DecodeAudio(const std::wstring& path, int* rate, int* channels, std::vector<float>* samples);
 // 16-bit mono PCM as a WAV file.
 bool WriteWav16(const std::wstring& path, const std::vector<int16_t>& pcm, int rate, bool temporary = true);
 

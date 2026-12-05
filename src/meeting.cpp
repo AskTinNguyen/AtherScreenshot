@@ -127,6 +127,7 @@ bool StartsWithPunctuation(const std::wstring& s) {
 const wchar_t* SpeakerLabel(Speaker s) { return s == Speaker::Me ? L"You" : L"Others"; }
 const char* SpeakerKey(Speaker s) { return s == Speaker::Me ? "me" : "others"; }
 
+#ifndef _WIN32  // on Windows, library.cpp has both (CoCreateGuid, LCMapStringEx)
 std::wstring NewUuid() {
     static std::mt19937_64 rng{std::random_device{}() ^ (uint64_t)std::time(nullptr)};
     uint8_t b[16];
@@ -150,13 +151,10 @@ std::wstring NewUuid() {
 
 std::wstring LowerText(const std::wstring& s) {
     std::wstring out = s;
-#ifdef _WIN32
-    if (!out.empty()) CharLowerBuffW(out.data(), (DWORD)out.size());
-#else
     for (auto& c : out) c = (wchar_t)towlower(c);
-#endif
     return out;
 }
+#endif
 
 std::wstring TrimText(const std::wstring& s) {
     size_t a = 0, b = s.size();

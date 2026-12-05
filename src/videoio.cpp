@@ -1178,6 +1178,18 @@ bool AudioDecodes(const std::wstring& path) {
     return r.Open(path);
 }
 
+bool DecodeAudio(const std::wstring& path, int* rate, int* channels, std::vector<float>* samples) {
+    AudioReader r;
+    if (!r.Open(path)) return false;
+    *rate = r.Rate();
+    *channels = r.Channels();
+    samples->clear();
+    std::vector<float> buf;
+    double t = 0;
+    while (r.Read(buf, &t)) samples->insert(samples->end(), buf.begin(), buf.end());
+    return true;
+}
+
 // ---------- TimeStretch ----------
 
 TimeStretch::TimeStretch(int channels, int rate, double speed) : ch_(std::max(1, channels)), speed_(speed) {
