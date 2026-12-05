@@ -2,7 +2,6 @@
 
 #include <audioclient.h>
 #include <commctrl.h>
-#include <functiondiscoverykeys_devpkey.h>
 #include <mmdeviceapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -189,12 +188,15 @@ ComPtr<IMMDeviceEnumerator> Enumerator() {
     return en;
 }
 
+// PKEY_Device_FriendlyName (functiondiscoverykeys_devpkey.h needs a particular include order).
+const PROPERTYKEY kDeviceFriendlyName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+
 std::wstring DeviceName(IMMDevice* d) {
     ComPtr<IPropertyStore> props;
     PROPVARIANT v;
     PropVariantInit(&v);
     std::wstring name;
-    if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &props)) && SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR)
+    if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &props)) && SUCCEEDED(props->GetValue(kDeviceFriendlyName, &v)) && v.vt == VT_LPWSTR)
         name = v.pwszVal;
     PropVariantClear(&v);
     return name;
@@ -1048,6 +1050,98 @@ std::vector<std::pair<std::wstring, std::wstring>> MeetingAppChoices(const std::
     return out;
 }
 
+std::wstring CallAppOf(const std::vector<std::wstring>& micUsers) {
+    static const std::pair<const wchar_t*, const wchar_t*> packaged[] = {
+        {L"MSTeams_", L"Microsoft Teams"}, {L"MicrosoftTeams_", L"Microsoft Teams"}, {L"5319275A.WhatsAppDesktop_", L"WhatsApp"},
+        {L"Microsoft.SkypeApp_", L"Skype"}, {L"Zoom.Zoom_", L"Zoom"}, {L"TelegramMessengerLLP.TelegramDesktop_", L"Telegram"},
+    };
+    const std::wstring self = LowerText(SelfExePath());
+    for (const auto& key : micUsers) {
+        for (const auto& p : packaged)
+            if (_wcsnicmp(key.c_str(), p.first, wcslen(p.first)) == 0) return p.second;
+        std::wstring path = key;
+        std::replace(path.begin(), path.end(), L'#', L'\\');
+        if (LowerText(path) == self) continue;
+        const std::wstring exe = FileNameOf(path);
+        for (const auto& k : kKnownApps)
+            if (_wcsicmp(k.first, exe.c_str()) == 0) return k.second;
+    }
+    return L"";
+}
+
+std::vector<std::wstring> AppsUsingMicrophone() {
+    std::vector<std::wstring> out;
+    // HKCU\...\ConsentStore\microphone\<app> and ...\microphone\NonPackaged\<path>: LastUsedTimeStop is 0 while in use.
+    auto scan = [&](const std::wstring& base) {
+        HKEY k;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, base.c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) return;
+        wchar_t name[512];
+        for (DWORD i = 0;; ++i) {
+            DWORD n = 512;
+            if (RegEnumKeyExW(k, i, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            ULONGLONG start = 0, stop = 1;
+            DWORD sz = sizeof(start);
+            RegGetValueW(k, name, L"LastUsedTimeStart", RRF_RT_REG_QWORD, nullptr, &start, &sz);
+            sz = sizeof(stop);
+            RegGetValueW(k, name, L"LastUsedTimeStop", RRF_RT_REG_QWORD, nullptr, &stop, &sz);
+            if (start && !stop) out.push_back(name);
+        }
+        RegCloseKey(k);
+    };
+    const std::wstring root = L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone";
+    scan(root);
+    scan(root + L"\\NonPackaged");
+    return out;
+}
+
+namespace {
+struct Detector {
+    UINT_PTR timer = 0;
+    std::wstring inCall;
+    ULONGLONG quietSince = 0;
+    bool offeredStop = false;
+} g_detector;
+
+void PollCalls() {
+    Detector& d = g_detector;
+    const std::wstring app = CallAppOf(AppsUsingMicrophone());
+    if (!app.empty() && d.inCall.empty()) {
+        d.inCall = app;
+        d.quietSince = 0;
+        d.offeredStop = false;
+        if (MeetingRecorderActive()) return;
+        const std::wstring hk = g_hooks.hotkey ? g_hooks.hotkey(L"RecordMeeting") : L"";
+        Toast(L"Record this meeting?", app + L" is using the microphone. Click to record the call's sound" + (hk.empty() ? L"" : L", or press " + hk) + L".",
+              12000, [] {
+                  if (!MeetingRecorderActive() && g_hooks.settings) StartMeetingRecording(MeetingRecordOptions::FromSettings(*g_hooks.settings));
+              });
+    } else if (app.empty() && !d.inCall.empty()) {
+        if (!d.quietSince) d.quietSince = GetTickCount64();
+        // A short drop (muting, switching microphones) isn't the end of the call.
+        if (GetTickCount64() - d.quietSince > 20000) {
+            const std::wstring was = d.inCall;
+            d.inCall.clear();
+            if (MeetingRecording() && !d.offeredStop) {
+                d.offeredStop = true;
+                Toast(L"Did the call end?", was + L" stopped using the microphone. Click to stop and save the meeting recording.", 15000,
+                      [] { StopMeetingRecording(); });
+            }
+        }
+    } else if (!app.empty()) {
+        d.quietSince = 0;
+    }
+}
+}  // namespace
+
+void ApplyMeetingDetector(bool on) {
+    if (on && !g_detector.timer) {
+        g_detector.timer = SetTimer(nullptr, 0, 3000, [](HWND, UINT, UINT_PTR, DWORD) { PollCalls(); });
+    } else if (!on && g_detector.timer) {
+        KillTimer(nullptr, g_detector.timer);
+        g_detector = {};
+    }
+}
+
 BitmapPtr MeetingHudSnapshot(double elapsed, float others, float you, int markers, bool paused, bool hasOthers, bool hasYou) {
     const HudLayout l = LayoutHud(2);
     auto bmp = Bitmap::Create(Px(2, kHudW), Px(2, kHudH));
@@ -1219,6 +1313,15 @@ ATHER_TEST(meeting_app_names_and_bar_snapshot) {
     CHECK(apps.size() >= 2 && apps[0].first.empty() && apps.back().second == L"Gone (not running)");
     const auto mics = MeetingMicrophones(L"{gone}");
     CHECK(mics.size() >= 2 && mics[0].first.empty() && mics.back().second == L"A microphone that isn't connected");
+    // Calls: a meeting app on the microphone, found by its packaged name or its exe path; other apps are no call.
+    CHECK_EQ(CallAppOf({L"MSTeams_8wekyb3d8bbwe"}), std::wstring(L"Microsoft Teams"));
+    CHECK_EQ(CallAppOf({L"C:#Program Files#Zoom#bin#Zoom.exe"}), std::wstring(L"Zoom"));
+    CHECK_EQ(CallAppOf({L"C:#Tools#obs64.exe", L"C:#Program Files#Google#Chrome#Application#chrome.exe"}), std::wstring(L"Google Chrome"));
+    CHECK(CallAppOf({L"C:#Tools#obs64.exe"}).empty());
+    std::wstring self = SelfExePath();
+    std::replace(self.begin(), self.end(), L'\\', L'#');
+    CHECK(CallAppOf({self}).empty());
+    (void)AppsUsingMicrophone();  // reads the registry without failing
     auto bar = MeetingHudSnapshot(754, 0.7f, 0.4f, 2, false);
     CHECK(bar && bar->Width() == 808 && bar->Height() == 92);
     wchar_t out[MAX_PATH];

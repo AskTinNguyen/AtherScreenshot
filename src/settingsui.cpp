@@ -10,6 +10,7 @@
 
 #include "logo.h"
 #include "meeting_recorder.h"
+#include "meeting_transcribe.h"
 #include "output.h"
 #include "settings.h"
 #include "toast.h"
@@ -196,6 +197,13 @@ void Window::Build() {
         Row* r = add(Kind::Choice, L"Meetings", L"MeetingMicDevice", L"Microphone", L"Headset, webcam or USB microphone", L"");
         r->choices = MeetingMicrophones(host.settings->Raw(L"Meetings", L"MeetingMicDevice", L""));
     }
+    add(Kind::Toggle, L"Meetings", L"MeetingTranscribe", L"Transcribe after recording", L"On this PC, with Windows speech recognition; nothing is sent anywhere", L"1");
+    {
+        Row* r = add(Kind::Choice, L"Meetings", L"MeetingLanguage", L"Transcript language", L"The language people speak in your meetings", L"");
+        r->choices = MeetingLanguages();
+    }
+    add(Kind::Toggle, L"Meetings", L"MeetingDetect", L"Offer to record when a call starts",
+        L"Zoom, Teams, Meet, Slack… using the microphone (only which app uses it is read, never any sound)", L"1");
 
     header(L"Bug reports");
     add(Kind::Toggle, L"Bugs", L"VoiceCommands", L"Listen for “bug start” / “bug stop”",

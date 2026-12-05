@@ -68,3 +68,27 @@ in the middle of a call is heard by you only, but it's still a distraction, and 
 
 **D12. Two tracks on one clock.** Each track is padded with silence up to the recording clock every 10 ms (loopback sends
 nothing at all while nobody talks), the same way screen recordings keep sound in step. Paused time is left out of both.
+
+**D13. Calls are noticed from Windows' microphone privacy records.** The Mac asks Core Audio which processes read the
+microphone; Windows keeps the same fact in `HKCU\…\CapabilityAccessManager\ConsentStore\microphone` (an app is using it
+while its `LastUsedTimeStop` is 0). Polled every 3 s, as on the Mac; no sound is read. On by default (`MeetingDetect`),
+like the Mac. Known apps by exe name (Zoom, Teams classic, Slack, Chrome, Edge…) and by package (new Teams, WhatsApp).
+
+## Transcription (milestone 4)
+
+**D14. Transcripts use Windows' own speech recognition (SAPI dictation) on this PC.** Nothing is sent anywhere, as on the
+Mac, and nothing extra is installed. `MeetingLanguage` picks the recognizer by language; "Same as the system" uses
+Windows' default recognizer. The transcript records `Windows speech recognition on this PC` as its engine.
+
+**D15. Vietnamese (and any language without a Windows recognizer) fails with a clear message rather than falling back.**
+- **Why:** Windows ships desktop dictation for a handful of languages (English, French, German, Spanish, Japanese,
+  Chinese, …); there is no Vietnamese recognizer, and Windows' newer speech engine only listens to a live microphone, not
+  to a file. Falling back to English would produce confident nonsense.
+- **What the owner sees:** "Windows has no speech recognizer for Vietnamese on this PC, and meetings are never sent to a
+  server. Pick another language…" kept on the meeting, shown once as a toast.
+- **Owner decision needed:** transcribing Vietnamese on Windows needs an on-device engine shipped with the app (for
+  example whisper.cpp with a model file). That is a third-party dependency, so it was not added. See findings.md.
+
+**D16. No summaries on Windows.** The Mac's summary uses Apple Intelligence on the device; Windows has no local model the
+app may use without a dependency, and sending meetings to a server is not allowed. The `MeetingSummarize` setting is not
+shown on Windows; summaries the Mac wrote into a shared meeting.json are kept and shown.

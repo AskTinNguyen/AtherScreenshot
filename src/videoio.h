@@ -192,6 +192,12 @@ bool Transcribe(const Sequence& s, double from, double to, std::vector<Caption>*
 ISpRecognizer* NewSpeechRecognizer(std::wstring* error);
 // The first sound stream of a file, decoded whole to interleaved float at its own rate and channel count. Blocking.
 bool DecodeAudio(const std::wstring& path, int* rate, int* channels, std::vector<float>* samples);
+// A recognizer for `language` (a tag like "vi-VN"; empty: the default one). `locale` gets the tag it recognizes. Null when
+// Windows has none for it, with `error` saying so.
+ISpRecognizer* NewSpeechRecognizer(const std::wstring& language, std::wstring* locale, std::wstring* error);
+// SAPI dictation over a 16 kHz mono WAV file. Word times are relative to the file, plus `offset`. Blocking (COM initialized).
+bool TranscribeWav(const std::wstring& wav, double offset, std::vector<CaptionWord>* words, std::wstring* error, const std::wstring& language = {},
+                   std::wstring* locale = nullptr, const std::function<bool()>& cancelled = {});
 // 16-bit mono PCM as a WAV file.
 bool WriteWav16(const std::wstring& path, const std::vector<int16_t>& pcm, int rate, bool temporary = true);
 

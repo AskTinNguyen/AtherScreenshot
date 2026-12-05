@@ -63,6 +63,15 @@ std::vector<std::pair<std::wstring, std::wstring>> MeetingAppChoices(const std::
 // "Zoom" for "Zoom.exe" (known meeting apps by name, others as their exe without .exe).
 std::wstring MeetingAppName(const std::wstring& exe);
 
+// Noticing a call (MeetingDetector.swift): every 3 s, which apps are using the microphone (Windows' privacy records, never
+// any sound). A meeting app starting offers once to record the call; when it stops for 20 s while one records, it
+// offers to stop. `on`: MeetingDetect.
+void ApplyMeetingDetector(bool on);
+// The meeting app among the apps using the microphone (ConsentStore key names: a packaged app's family name, or a
+// desktop app's path with # for \), or empty.
+std::wstring CallAppOf(const std::vector<std::wstring>& micUsers);
+std::vector<std::wstring> AppsUsingMicrophone();
+
 // The bar drawn into a picture (tests, snapshots).
 BitmapPtr MeetingHudSnapshot(double elapsed, float others, float you, int markers, bool paused, bool hasOthers = true, bool hasYou = true);
 

@@ -40,6 +40,7 @@ using std::min;
 #include "overlay.h"
 #include "meeting_recorder.h"
 #include "meeting_store.h"
+#include "meeting_transcribe.h"
 #include "palette.h"
 #include "pin.h"
 #include "quickprompts.h"
@@ -518,12 +519,16 @@ void ApplyEditorDefaults() {
     SetFileNameTemplate(g_settings.fileNameTemplate);
     Library::Shared().SetFolder(g_settings.CapturesFolder());
     Library::Shared().SetAutoTag(g_settings.autoTag);
-    SetMeetingHooks({&g_settings, [] { UpdateTrayTip(); }, [](const std::wstring& id) { OpenMeeting(id); }, nullptr, [] { OpenSettings(); },
+    SetMeetingHooks({&g_settings, [] { UpdateTrayTip(); }, [](const std::wstring& id) { OpenMeeting(id); },
+                     [](const std::wstring& id) { TranscribeMeeting(id); }, [] { OpenSettings(); },
                      [](const wchar_t* key) { return g_settings.Hotkey(key); }});
+    SetTranscribeHooks({[] { return g_settings.Raw(L"Meetings", L"MeetingLanguage", L""); }, [](const std::wstring& id) { OpenMeeting(id); }});
     if (MeetingStore::Shared().Root() != g_settings.CapturesFolder() + L"\\Meetings") {
         MeetingStore::Shared().SetCapturesFolder(g_settings.CapturesFolder());
         RetryMeetingMixes();
+        ResumePendingTranscripts();
     }
+    ApplyMeetingDetector(g_settings.Raw(L"Meetings", L"MeetingDetect", L"1") == L"1");
     ApplyAgents();  // start or stop the MCP server to match
     ApplyQuickPrompts();
     ConfigureBugReports({g_settings.CapturesFolder(), g_settings.bugVoice, g_settings.bugLogPaths, g_settings.bugPreRollSeconds,
@@ -2498,7 +2503,7 @@ ATHER_TEST(meeting_settings_rows) {
     std::vector<std::wstring> shown;
     const BitmapPtr img = SettingsSnapshot(h, L"meeting", &shown);
     CHECK(img);
-    for (const wchar_t* row : {L"Meetings", L"Record everyone else (system audio)", L"Others' sound from", L"Record me (microphone)", L"Microphone",
+    for (const wchar_t* row : {L"Meetings", L"Record everyone else (system audio)", L"Others' sound from", L"Record me (microphone)", L"Microphone", L"Transcribe after recording", L"Transcript language", L"Offer to record when a call starts",
                                L"Record meeting audio: start / stop", L"Mark this moment in the meeting"})
         CHECK(std::find(shown.begin(), shown.end(), row) != shown.end());
     wchar_t out[MAX_PATH];
