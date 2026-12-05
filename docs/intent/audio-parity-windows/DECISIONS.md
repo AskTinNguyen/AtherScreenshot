@@ -136,3 +136,45 @@ so the difference is in how dense loud passages sound, not in loudness.
 
 **D25. `MeetingEnhance` is a setting** ("Enhance exported audio", on), as on the Mac, where it is the agent export's
 default. The Export menu offers both "Edited audio, enhanced" and "Edited audio", as on the Mac.
+
+## Boya Notra Neo (milestone 9)
+
+**D26. Opus is decoded by Windows' own decoder, through our own Ogg reader** (the Neo handoff's milestone 0 spike).
+Windows 10 and 11 decode Opus with a Media Foundation transform from the Web Media Extensions, which ship on most PCs
+(the CI runner has it). Windows has no Ogg container reader, so `ogg_opus.cpp` takes the packets out of the pages and
+the transform decodes them. The encoder's lead-in (pre-skip) is trimmed only if the decoder left it in. Without the
+decoder, `recorder.ogg` is still kept, the meeting says to install the Web Media Extensions, and nothing else changes.
+- **Why:** no third-party decoder (libopus would be a dependency).
+
+**D27. `RecorderDeviceID` holds the recorder's Bluetooth address in hex on Windows.** The Mac stores a CoreBluetooth
+peripheral UUID, which Windows can't use. Same key; the value means "this PC's recorder" on each platform, and the two
+values aren't interchangeable (each computer sets up its own recorder anyway, as on the Mac).
+
+**D28. Recordings already collected are remembered in `%APPDATA%\AtherScreenshot\recorder-seen.txt`** (the MD5 of the
+last 1000), not in settings.ini, so a recording the Neo offers again isn't collected twice and settings.ini stays small.
+
+**D29. The voice recorder has its own Settings section, the tray and the palette; no sidebar card yet.**
+- **What:** Settings › Voice recorder: Set up (or "Set up a different recorder"), Forget this recorder, Recorder
+  microphone (as set / 24 dB / 18 dB), Clean up the sound (on). The tray shows "Collect from …" / "Pause collecting
+  from …" once a recorder is set up. Palette (Audio tab): "Collect recordings from Boya Notra Neo: start / stop"
+  (`neo`) and "Record on Boya Notra Neo: start / stop" (`neo-record`).
+- **Never pinned:** with auto-collect on, collecting runs all the time, so neither command is ever pinned on top of the
+  tabs (tested in `palette_meeting_commands_live_on_the_audio_tab`).
+- **Not on Windows yet:** the Meetings sidebar card, the Neo's own noise-reduction switch and the "lower the mic"
+  suggestion after a clipped recording. The quieter default: everything the card does is in Settings, the tray and the
+  palette.
+
+**D30. The setup window is painted by the app** (like the Meetings window), 520×500, with the Mac's three steps and
+wording ("Connect your voice recorder": Get ready → Pick yours → Test). It searches for 6 seconds and waits up to 10
+minutes for the test recording.
+
+## Agent tools (milestone 10)
+
+**D31. The meeting tools keep the Mac's argument names.** `start_meeting_recording`'s `app_bundle_id` takes a program
+name on Windows (`Zoom.exe`), as `MeetingApp` does (D8). `clean_up_sound` answers `voice_isolation: false` (D22).
+`import_audio` takes only drive paths (`C:\…`), like the other Windows tools that open files.
+
+**D32. One-click Connect edits the AI app's config as text, and only when something changes.** A UTF-8 byte-order mark
+is ignored when reading JSON (the rewrite has none); a config that's a link is written through to the file it points at;
+the backup is `<file>.ather-backup`, next to the config. Disconnecting a config without our entry leaves it byte for
+byte. Pressing a button rebuilds the Settings rows, so the button shows the new state at once.

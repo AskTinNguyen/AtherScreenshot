@@ -24,6 +24,21 @@
 - **Command palette tabs:** ⌘K now has five tabs: Recent (the commands you ran last, your newest captures and recordings), Capture, Record, Audio and Prompts & AI. It opens on the one you used last (⇥ or ⌘1–5 switch). While a recording or meeting is running, its stop, pause and mark controls sit at the top of every tab. Typing still searches everything at once; tabs without a match fade.
 - **Fixed:** opening a short meeting while a longer one was on screen could close the app.
 
+## Next update (Windows): Meetings, the voice recorder and one-click AI apps
+
+Windows catches up with the Mac's audio features. Everything happens on your PC; nothing is uploaded. Meeting folders
+are the same on both, so a meeting recorded on one opens on the other.
+
+- **Record a meeting:** press **Ctrl+Alt+M** during a Zoom, Teams, Meet or Slack call, and again to stop. Everyone else (what Windows plays, from all apps or only the call's program) and you (your microphone) are recorded on separate tracks. A small bar shows the time and a level for each, with Mark (**Ctrl+Alt+Shift+M**), Pause, Stop and Discard. When a call app starts using the microphone, a notification offers to record.
+- **Transcript with who spoke:** made on your PC with Windows speech recognition, each line marked **You** or **Others**. Vietnamese has no Windows recognizer: such recordings keep their audio and say they can't be transcribed here, rather than guessing.
+- **Meetings window and audio gallery:** search, play with the waveform, edit the audio by editing the text (cut words, remove filler words, repeats and long pauses), export the edited audio and transcript. Tag, star, rename and filter recordings, one or many at once.
+- **Clean up the sound:** rebuilds clipped peaks, mutes a recorder's start click, softens harsh "s" sounds and pops, filters rumble and brings speech to even loudness. The original is kept. (Windows has no on-device voice isolation, so background noise stays.)
+- **Save a recording as M4A, WAV or FLAC**, or a voice recorder's original file.
+- **Boya Notra Neo voice recorder:** set it up once (Settings › Voice recorder › Set up). The PC lists the recorders nearby, closest first, and a test recording proves yours works; then each recording you stop on it arrives as a meeting over Bluetooth, transcribed and cleaned up. "Collect recordings from Boya Notra Neo" in the palette or the tray pauses it so the Boya app can connect.
+- **Connect your AI apps in one click:** Settings › AI agents connects Claude, Claude Code, Codex and ChatGPT, Antigravity and Cursor, keeping a backup of each app's config.
+- **Agent tools for meetings and the recorder:** the Mac's 15 tools, from `start_meeting_recording` to `collect_from_recorder`.
+- **Command palette tabs:** Recent, Capture, Record, Audio and Prompts & AI, opening on the one you used last; Ctrl+1–5 switch. While something records, its stop, pause and mark controls sit on top of every tab.
+
 ## What's new in this update (Mac, build 0.0.2.15): Meetings, a meeting recorder and audio editor
 
 Record a call's sound, get a transcript that says who spoke, and edit the audio by editing the text. Everything happens on
