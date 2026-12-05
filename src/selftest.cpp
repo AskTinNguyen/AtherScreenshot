@@ -4,6 +4,7 @@
 
 #include <shellapi.h>
 
+#include <exception>
 #include <vector>
 
 namespace ather::test {
@@ -47,6 +48,20 @@ std::string Narrow(const std::wstring& w) {
     std::string s(WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), (int)s.size(), nullptr, nullptr);
     return s;
+}
+
+// A crash (an uncaught exception, std::terminate, an access violation) still says which test it was in.
+void ReportCrash(const char* what) {
+    g_out += std::string("CRASH ") + g_current + ": " + what + "\n";
+    Flush();
+    g_out.clear();
+}
+
+LONG WINAPI CrashFilter(EXCEPTION_POINTERS* e) {
+    char b[64];
+    sprintf_s(b, "exception 0x%08lX", e && e->ExceptionRecord ? (unsigned long)e->ExceptionRecord->ExceptionCode : 0ul);
+    ReportCrash(b);
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 void RemoveTree(const std::wstring& dir) {
@@ -95,6 +110,12 @@ int Run(const std::wstring& filter) {
     CreateDirectoryW(support.c_str(), nullptr);
     SetEnvironmentVariableW(L"ATHER_SUPPORT_DIR", support.c_str());
 
+    SetUnhandledExceptionFilter(CrashFilter);
+    std::set_terminate([] {
+        ReportCrash("std::terminate (an uncaught exception, or a running std::thread destroyed)");
+        std::abort();
+    });
+
     const std::string f = Narrow(filter);
     int ran = 0, failedCases = 0;
     for (const auto& c : Cases()) {
@@ -108,6 +129,8 @@ int Run(const std::wstring& filter) {
         const bool ok = g_failures == before;
         if (!ok) ++failedCases;
         Print(std::string(ok ? "ok   " : "FAIL ") + c.name + "  (" + std::to_string(GetTickCount64() - t0) + " ms)\n");
+        Flush();  // as it goes, so a crash later still leaves what ran
+        g_out.clear();
     }
     Print("\n" + std::to_string(ran) + " tests, " + std::to_string(g_checks) + " checks, " + std::to_string(failedCases) +
           " failed\nResult: " + (g_failures ? "FAIL" : "PASS") + "\n");

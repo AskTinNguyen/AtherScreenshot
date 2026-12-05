@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "meeting.h"
+#include "meetings_model.h"
 #include "selftest.h"
 
 namespace ather {
@@ -280,6 +281,124 @@ ATHER_TEST(meeting_fillers_repeats_and_pauses) {
         CHECK_NEAR(cuts[0].start, 1.2, 0.03);
         CHECK_NEAR(cuts[0].end, 3.3, 0.03);
     }
+}
+
+
+// The Meetings window's editor (MeetingsModel): click and shift-click select words, ⌫ cuts them (and restores them when
+// all are cut), undo and redo walk the cuts back and forth, and playback skips what was cut.
+ATHER_TEST(meetings_editor_selects_cuts_and_undoes) {
+    MeetingsEditor ed;
+    int saves = 0;
+    ed.save = [&](const Meeting&) { ++saves; };
+    Meeting m = Sample();
+    ed.Load(m);
+    CHECK(ed.Words().size() > 10);
+    CHECK_EQ(ed.LineStart().size(), m.lines.size());
+    // The words of "So um I think we we should ship on Friday." (You's line).
+    int so = -1;
+    for (size_t i = 0; i < ed.Words().size(); ++i)
+        if (ed.Words()[i].word.text == L"So") so = (int)i;
+    CHECK(so >= 0);
+    if (so < 0) return;
+    CHECK_NEAR(ed.Click(so + 1, false), ed.Words()[so + 1].word.start, 0.0001);  // "um"
+    CHECK(ed.Selection() && ed.Selection()->first == so + 1 && ed.Selection()->second == so + 1);
+    const auto span = ed.SelectedSpan();
+    CHECK(span && span->second == ed.Words()[so + 2].word.start);  // on to the next word, so the gap goes too
+    ed.DeleteSelection();
+    CHECK(ed.Words()[so + 1].cut && !ed.Words()[so + 2].cut);
+    CHECK_EQ(ed.anchor, so + 2);  // the selection moved past the cut
+    CHECK(ed.status.rfind(L"Cut ", 0) == 0);
+    CHECK(ed.CanUndo() && !ed.CanRedo());
+    CHECK(ed.SkipCut((span->first + span->second) / 2).has_value());
+    CHECK(!ed.SkipCut(span->first - 0.05).has_value());
+    // Shift-click extends; deleting a stretch that's all cut restores it.
+    ed.Click(so + 1, false);
+    CHECK(ed.SelectionIsCut());
+    ed.DeleteSelection();
+    CHECK(!ed.Words()[so + 1].cut);
+    CHECK(ed.status.rfind(L"Restored ", 0) == 0);
+    ed.Undo();
+    CHECK(ed.Words()[so + 1].cut && ed.status == L"Undone");
+    ed.Undo();
+    CHECK(!ed.Words()[so + 1].cut && !ed.CanUndo() && ed.CanRedo());
+    ed.Redo();
+    CHECK(ed.Words()[so + 1].cut && ed.status == L"Redone");
+    ed.Click(so, false);
+    ed.Click(so + 3, true);
+    CHECK(ed.Selection() && ed.Selection()->second - ed.Selection()->first == 3);
+    ed.RestoreAll();
+    CHECK(ed.Current()->cuts.empty());
+    // Trimming keeps one start trim and one end trim.
+    ed.TrimStart(1);
+    ed.TrimStart(2);
+    ed.TrimEnd(18);
+    ed.TrimEnd(17);
+    CHECK_EQ(ed.Current()->cuts.size(), 2u);
+    CHECK_NEAR(meeting_edit::EditedDuration(*ed.Current()), 15, 0.001);
+    // Clean up reports what it did.
+    ed.RestoreAll();
+    ed.CleanUp(true, true, false, {});
+    CHECK(ed.status.rfind(L"Removed 2 filler words, 1 repeat · ", 0) == 0);
+    CHECK(saves >= 10);
+    // A line selects whole; the current line follows the playhead.
+    CHECK(ed.SelectLine(0).has_value() && ed.Selection()->first == 0);
+    CHECK_EQ(ed.CurrentLine(0.6), 0);
+    CHECK_EQ(ed.CurrentLine(-1), -1);
+    CHECK(!ed.SelectLine(999));
+    CHECK_EQ(CleanupStatus({0, 0, 1, 2.6}, false, false, true), L"Removed 1 long pause · 2.6 s shorter");
+}
+
+// Opening a short meeting while a longer one is open drops a selection past its end (MeetingTests
+// testSwitchingToAShorterMeetingRedrawsSafely), and a transcript arriving keeps a selection that still fits.
+ATHER_TEST(meetings_editor_switching_to_a_shorter_meeting_is_safe) {
+    MeetingsEditor ed;
+    Meeting longer = Sample();
+    ed.Load(longer);
+    ed.Click((int)ed.Words().size() - 1, false);
+    Meeting shorter;
+    shorter.id = NewUuid();
+    shorter.duration = 2;
+    shorter.transcript = TranscriptState::Done;
+    shorter.lines = meeting_transcript::Lines(Words(L"Hi.", 0), Speaker::Me);
+    ed.Load(shorter);
+    CHECK_EQ(ed.Words().size(), 1u);
+    CHECK(ed.Words()[0].word.text == L"Hi.");
+    CHECK(!ed.Selection() && ed.anchor == -1);
+    CHECK(!ed.CanUndo());
+    ed.Click(0, false);
+    shorter.title = L"Renamed";
+    ed.Refresh(shorter);
+    CHECK(ed.Selection().has_value() && ed.Current()->title == L"Renamed");
+    shorter.lines.clear();
+    ed.Refresh(shorter);
+    CHECK(!ed.Selection() && ed.Words().empty());
+    ed.Load(std::nullopt);
+    CHECK(!ed.Open() && ed.Words().empty() && ed.WordRange(0).second == 0);
+}
+
+// Notes typed in one meeting are saved to it even when another is opened before the save (MeetingTests
+// testNotesGoToTheMeetingTheyWereTypedIn).
+ATHER_TEST(meetings_editor_notes_go_to_the_meeting_they_were_typed_in) {
+    MeetingsEditor ed;
+    std::vector<std::pair<std::wstring, std::wstring>> saved;
+    ed.saveNotes = [&](const std::wstring& id, const std::wstring& t) { saved.push_back({id, t}); };
+    Meeting a = Sample(), b = Sample();
+    b.id = NewUuid();
+    b.notes = L"B's own notes";
+    ed.Load(a);
+    ed.SetNotes(L"typed in A");
+    CHECK(ed.NotesPending());
+    a.title = L"A renamed";  // the meeting changed on disk while typing: the typed notes stay
+    ed.Refresh(a);
+    CHECK(ed.Current()->notes == L"typed in A");
+    ed.Load(b);  // switched before the save timer fired
+    CHECK_EQ(saved.size(), 1u);
+    CHECK(saved[0].first == a.id && saved[0].second == L"typed in A");
+    CHECK(ed.Current()->notes == L"B's own notes" && !ed.NotesPending());
+    ed.SetNotes(L"B's own notes");  // unchanged: nothing to save
+    CHECK(!ed.NotesPending());
+    ed.FlushNotes();
+    CHECK_EQ(saved.size(), 1u);
 }
 
 }  // namespace ather

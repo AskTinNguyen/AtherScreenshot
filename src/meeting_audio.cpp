@@ -8,6 +8,8 @@
 #include "selftest.h"
 #include "videoio.h"
 
+#include <shlobj.h>
+
 namespace ather {
 
 bool ReadPcm(const std::wstring& path, PcmBuffer* out) {
@@ -166,6 +168,26 @@ bool FilePeaks(const std::wstring& path, int buckets, std::vector<float>* peaks,
     return true;
 }
 
+bool FileRms(const std::wstring& path, double window, std::vector<float>* rms) {
+    constexpr int kRate = 16000;
+    const size_t n = std::max<size_t>(1, (size_t)std::llround(window * kRate));
+    double sum = 0;
+    size_t k = 0;
+    rms->clear();
+    const bool ok = StreamPcm(path, kRate, 1, [&](const float* s, size_t frames) {
+        for (size_t i = 0; i < frames; ++i) {
+            sum += (double)s[i] * s[i];
+            if (++k == n) {
+                rms->push_back((float)std::sqrt(sum / (double)n));
+                sum = 0;
+                k = 0;
+            }
+        }
+    });
+    if (k > n / 2) rms->push_back((float)std::sqrt(sum / (double)k));
+    return ok;
+}
+
 // ---------- meetings ----------
 
 bool NeedsMix(const Meeting& m) {
@@ -175,49 +197,76 @@ bool NeedsMix(const Meeting& m) {
     return false;
 }
 
-bool MixMeetingTracks(const Meeting& m, std::wstring* error) {
+bool MixFiles(const std::vector<std::wstring>& files, const std::wstring& out, std::wstring* error, double* seconds) {
     constexpr int kRate = 48000;
-    MeetingStore::UseFolder(m.id, true);  // a rename meanwhile keeps the folder where it is
     std::vector<std::unique_ptr<Source>> in;
-    for (Speaker s : {Speaker::Others, Speaker::Me}) {
+    for (const auto& f : files) {
         auto src = std::make_unique<Source>();
-        if (FileExists(m.TrackPath(s)) && src->Open(m.TrackPath(s), kRate, 2)) in.push_back(std::move(src));
+        if (FileExists(f) && src->Open(f, kRate, 2)) in.push_back(std::move(src));
     }
-    bool ok = false;
-    const std::wstring tmp = m.Path(L".mixing.m4a");
-    AacStreamWriter w;
     if (in.empty()) {
-        if (error) *error = L"The recording is empty.";
-    } else if (w.Begin(tmp, kRate, 2, error)) {
-        const float gain = in.size() > 1 ? 0.9f : 1.f;
-        std::vector<float> mix;
-        for (;;) {
-            size_t n = 0;
-            bool more = false;
-            for (auto& s : in) {
-                s->Fill(kRate);
-                n = std::max(n, std::min<size_t>(kRate, s->Frames()));
-                more = more || !s->eof || s->Frames();
-            }
-            if (!more || !n) break;
-            mix.assign(n * 2, 0.f);
-            for (auto& s : in) {
-                const size_t k = std::min(n, s->Frames());  // a shorter track is padded with silence
-                for (size_t i = 0; i < k * 2; ++i) mix[i] += s->fifo[i] * gain;
-                s->Drop(k);
-            }
-            for (float& v : mix) v = SoftLimit(v);
-            if (!w.Write(mix.data(), n)) break;
-        }
-        ok = w.Finish(error);
-        if (ok && !MoveFileExW(tmp.c_str(), m.AudioPath().c_str(), MOVEFILE_REPLACE_EXISTING)) {
-            ok = false;
-            if (error) *error = L"Can't save meeting.m4a.";
-        }
-        DeleteFileW(tmp.c_str());
+        if (error) *error = files.size() == 1 ? L"It has no sound Windows can read." : L"The recording is empty.";
+        return false;
     }
+    const std::wstring tmp = out + L".mixing.m4a";
+    AacStreamWriter w;
+    if (!w.Begin(tmp, kRate, 2, error)) return false;
+    const float gain = in.size() > 1 ? 0.9f : 1.f;  // a little headroom when both talk at once
+    std::vector<float> mix;
+    for (;;) {
+        size_t n = 0;
+        bool more = false;
+        for (auto& s : in) {
+            s->Fill(kRate);
+            n = std::max(n, std::min<size_t>(kRate, s->Frames()));
+            more = more || !s->eof || s->Frames();
+        }
+        if (!more || !n) break;
+        mix.assign(n * 2, 0.f);
+        for (auto& s : in) {
+            const size_t k = std::min(n, s->Frames());  // a shorter track is padded with silence
+            for (size_t i = 0; i < k * 2; ++i) mix[i] += s->fifo[i] * gain;
+            s->Drop(k);
+        }
+        for (float& v : mix) v = SoftLimit(v);
+        if (!w.Write(mix.data(), n)) break;
+    }
+    if (seconds) *seconds = w.Seconds();
+    bool ok = w.Finish(error);
+    if (ok && !MoveFileExW(tmp.c_str(), out.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        ok = false;
+        if (error) *error = L"Can't save " + FileNameOf(out) + L".";
+    }
+    DeleteFileW(tmp.c_str());
+    return ok;
+}
+
+bool MixMeetingTracks(const Meeting& m, std::wstring* error) {
+    MeetingStore::UseFolder(m.id, true);  // a rename meanwhile keeps the folder where it is
+    // Written beside meeting.m4a as ".mixing.m4a" first (the name the Mac uses, so either app cleans it up).
+    std::vector<std::wstring> tracks;
+    for (Speaker s : {Speaker::Others, Speaker::Me}) tracks.push_back(m.TrackPath(s));
+    const std::wstring tmp = m.Path(L".mixing.m4a");
+    bool ok = MixFiles(tracks, tmp, error);
+    if (ok && !MoveFileExW(tmp.c_str(), m.AudioPath().c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        ok = false;
+        if (error) *error = L"Can't save meeting.m4a.";
+    }
+    DeleteFileW(tmp.c_str());
     MeetingStore::UseFolder(m.id, false);
     return ok;
+}
+
+std::wstring PlayablePath(const Meeting& m) {
+    if (m.cleanSound && FileExists(m.CleanPath())) return m.CleanPath();
+    return OriginalAudioPath(m);
+}
+
+std::wstring OriginalAudioPath(const Meeting& m) {
+    if (FileExists(m.AudioPath())) return m.AudioPath();
+    for (Speaker s : m.Tracks())
+        if (FileExists(m.TrackPath(s))) return m.TrackPath(s);
+    return m.AudioPath();
 }
 
 bool ExportSpans(const std::wstring& source, const std::vector<std::pair<double, double>>& spans, const std::wstring& out, std::wstring* error) {
@@ -307,6 +356,75 @@ ATHER_TEST(meeting_audio_streams_long_files_in_pieces) {
     CHECK(ReadPcm(out, &e));
     CHECK_NEAR(e.Seconds(), 2.5, 0.08);
     CHECK(!ExportSpans(dir + L"\\missing.m4a", {{0, 1}}, out, nullptr));
+}
+
+
+// Shortening pauses and cutting by hand make the exported audio exactly that much shorter, with no long pause left
+// (MeetingTests testExportEditedAudioIsShorter).
+ATHER_TEST(meeting_export_edited_audio_is_shorter) {
+    const std::wstring dir = test::TempDir();
+    PcmBuffer b;  // 2 s tone, 3 s silence, 2 s tone
+    b.rate = 48000;
+    b.channels = 1;
+    for (size_t i = 0; i < 7 * 48000; ++i) {
+        const bool loud = i < 2 * 48000 || i >= 5 * 48000;
+        b.samples.push_back(loud ? 0.4f * (float)std::sin(2 * 3.14159265358979 * 330 * (double)i / 48000) : 0.f);
+    }
+    const std::wstring src = dir + L"\\talk.m4a";
+    CHECK(WriteAac(src, b, nullptr));
+    Meeting m;
+    m.duration = 7;
+    m.folder = dir;
+    std::vector<float> levels;
+    CHECK(FileRms(src, 0.02, &levels));
+    CHECK(levels.size() > 300);
+    const auto r = meeting_edit::CleanUp(m, false, false, true, levels);
+    CHECK_EQ(r.pauses, 1);
+    CHECK_NEAR(r.saved, 2.6, 0.1);
+    meeting_edit::Cut(m, 0.5, 1.0);
+    const double expected = meeting_edit::EditedDuration(m);
+    CHECK_NEAR(expected, 3.9, 0.1);
+    std::vector<std::pair<double, double>> spans;
+    for (const auto& k : meeting_edit::Kept(m.duration, meeting_edit::Merged(m.cuts))) spans.push_back({k.start, k.end});
+    const std::wstring out = m.EditedAudioPath();
+    CHECK(ExportSpans(src, spans, out, nullptr));
+    PcmBuffer e;
+    CHECK(ReadPcm(out, &e));
+    CHECK_NEAR(e.Seconds(), expected, 0.12);
+    std::vector<float> after;
+    CHECK(FileRms(out, 0.02, &after));
+    CHECK(meeting_edit::PauseCuts(after, 0.02).empty());  // no long pause is left
+}
+
+// Before its mix exists a meeting plays its track; once mixed, meeting.m4a (MeetingTests
+// testUnmixedMeetingPlaysItsTrackAndIsMixedAtLaunch). Opening a file as a meeting mixes it the same way.
+ATHER_TEST(meeting_unmixed_plays_its_track_until_mixed) {
+    const std::wstring dir = test::TempDir();
+    Meeting m;
+    m.id = NewUuid();
+    m.folder = dir + L"\\unmixed";
+    m.hasOthers = true;
+    SHCreateDirectoryExW(nullptr, (m.folder + L"\\tracks").c_str(), nullptr);
+    PcmBuffer b;
+    b.rate = 48000;
+    b.channels = 2;
+    b.samples.assign(2 * 48000 * 2, 0.f);
+    for (size_t i = 0; i < b.samples.size(); ++i) b.samples[i] = 0.3f * (float)std::sin((double)(i / 2) * 0.05);
+    CHECK(WriteAac(m.TrackPath(Speaker::Others), b, nullptr));
+    CHECK(NeedsMix(m));
+    CHECK_EQ(PlayablePath(m), m.TrackPath(Speaker::Others));
+    CHECK(MixMeetingTracks(m, nullptr));
+    CHECK(FileExists(m.AudioPath()) && !FileExists(m.Path(L".mixing.m4a")));
+    CHECK_EQ(PlayablePath(m), m.AudioPath());
+    CHECK(!NeedsMix(m));
+    m.cleanSound = true;  // clean.m4a isn't there: the original plays
+    CHECK_EQ(PlayablePath(m), m.AudioPath());
+    double secs = 0;
+    const std::wstring one = dir + L"\\one.m4a";
+    CHECK(MixFiles({m.TrackPath(Speaker::Others)}, one, nullptr, &secs));
+    CHECK_NEAR(secs, 2.0, 0.1);
+    std::wstring err;
+    CHECK(!MixFiles({dir + L"\\missing.wav"}, one, &err, nullptr) && !err.empty());
 }
 
 }  // namespace ather

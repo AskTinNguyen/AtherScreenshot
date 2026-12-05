@@ -40,9 +40,18 @@ bool StreamPcm(const std::wstring& path, int rate, int channels, const std::func
 // The loudest sample in each of `buckets` slices of the file (square-root scaled to 0…1), and its length.
 bool FilePeaks(const std::wstring& path, int buckets, std::vector<float>* peaks, double* seconds);
 
+// Sound files played together (each at 0.9 when there are several) into one stereo .m4a, written beside `out` first.
+// One file is re-encoded the same way (opening any audio, or a video's sound, as a meeting). `seconds`: its length.
+bool MixFiles(const std::vector<std::wstring>& files, const std::wstring& out, std::wstring* error, double* seconds = nullptr);
+// Loudness (RMS) of each `window` seconds of the file, for finding long pauses.
+bool FileRms(const std::wstring& path, double window, std::vector<float>* rms);
 // meeting.m4a from the meeting's tracks (both at 0.9 so two voices at once keep headroom), written to .mixing.m4a first.
 // The tracks always stay.
 bool MixMeetingTracks(const Meeting& m, std::wstring* error);
+// What's played, edited, transcribed and exported: clean.m4a when the clean sound is on, else the original.
+std::wstring PlayablePath(const Meeting& m);
+// meeting.m4a, or before it is mixed the first track there is.
+std::wstring OriginalAudioPath(const Meeting& m);
 // True when the meeting has tracks but no meeting.m4a (a mix that failed or was cut off).
 bool NeedsMix(const Meeting& m);
 // The kept spans of `source` joined (10 ms fades at each cut) into `out` (.m4a), written beside it first.
