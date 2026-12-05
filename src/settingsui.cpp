@@ -204,6 +204,8 @@ void Window::Build() {
     }
     add(Kind::Toggle, L"Meetings", L"MeetingDetect", L"Offer to record when a call starts",
         L"Zoom, Teams, Meet, Slack… using the microphone (only which app uses it is read, never any sound)", L"1");
+    add(Kind::Toggle, L"Meetings", L"MeetingEnhance", L"Enhance exported audio",
+        L"Rumble filter, compression and even loudness, when an AI agent exports a meeting's audio", L"1");
 
     header(L"Bug reports");
     add(Kind::Toggle, L"Bugs", L"VoiceCommands", L"Listen for “bug start” / “bug stop”",

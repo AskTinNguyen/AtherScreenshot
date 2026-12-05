@@ -114,3 +114,25 @@ recordings. The file is revealed in File Explorer when done.
 
 **D21. A recorder's Opus original that Windows can't decode falls back to the meeting's own audio.** Windows only
 decodes Opus with the optional Web Media Extensions; meeting.m4a is the same recording, so saving still works.
+
+## Clean-up (milestone 8)
+
+**D22. "Clean up the sound" on Windows has no noise removal.** The Mac's chain includes Apple's on-device voice
+isolation; Windows has no offline voice-isolation API, and a model would be a third-party dependency. Windows runs the
+rest of the Mac's chain (version 3): rebuilt clipped peaks, the recorder's start click muted, rumble filter and tone,
+compressor, limiter, softened "s" sounds and breath pops, and one gain for speech near -18 dBFS with peaks below
+-1 dBFS. So the menu says "Clean up the sound (even out levels, soften harsh sounds)" rather than promising noise
+removal. Owner decision if noise removal matters on Windows: ship an on-device model (for example RNNoise, small and
+BSD-licensed); see findings.md.
+
+**D23. The chain is computed twice instead of buffered.** The Mac renders into a temporary float file, measures, then
+applies one gain. Windows runs the same deterministic chain again for the second pass (and a third, quick pass for the
+declip peak), so an hour-long meeting needs no gigabyte-sized temporary file.
+
+**D24. The compressor and limiter are approximations of Apple's.** Apple's DynamicsProcessor (threshold -26 dB,
+headroom 8 dB) and PeakLimiter have no published curves; Windows uses a 3:1 compressor above -26 dBFS with the same
+attack and release, and a limiter at 0.95 with the Mac's 8 ms attack and 60 ms release. The final gain sets the level,
+so the difference is in how dense loud passages sound, not in loudness.
+
+**D25. `MeetingEnhance` is a setting** ("Enhance exported audio", on), as on the Mac, where it is the agent export's
+default. The Export menu offers both "Edited audio, enhanced" and "Edited audio", as on the Mac.

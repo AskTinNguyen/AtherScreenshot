@@ -2518,7 +2518,7 @@ ATHER_TEST(meeting_settings_rows) {
     const BitmapPtr img = SettingsSnapshot(h, L"meeting", &shown);
     CHECK(img);
     for (const wchar_t* row : {L"Meetings", L"Record everyone else (system audio)", L"Others' sound from", L"Record me (microphone)", L"Microphone", L"Transcribe after recording", L"Transcript language", L"Offer to record when a call starts",
-                               L"Record meeting audio: start / stop", L"Mark this moment in the meeting"})
+                               L"Enhance exported audio", L"Record meeting audio: start / stop", L"Mark this moment in the meeting"})
         CHECK(std::find(shown.begin(), shown.end(), row) != shown.end());
     wchar_t out[MAX_PATH];
     if (img && GetEnvironmentVariableW(L"ATHER_TEST_OUT", out, MAX_PATH)) {

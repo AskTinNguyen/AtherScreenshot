@@ -1,6 +1,7 @@
 #include "meetings_window.h"
 
 #include "audio_convert.h"
+#include "meeting_cleanup.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -423,10 +424,10 @@ public:
         std::wstring name = SanitizeFileName(m->title) + (edited ? L" (edited)" : L"") + L"." + ExportExtension(k);
         std::vector<wchar_t> buf(MAX_PATH * 4, L'\0');
         std::copy(name.begin(), name.end(), buf.begin());
-        const std::wstring filter = std::wstring(ExportTitle(k)) + L'\0' + L"*." + ExportExtension(k) + L'\0';
+        const std::wstring pattern = std::wstring(ExportTitle(k)) + L'\0' + L"*." + ExportExtension(k) + L'\0';
         OPENFILENAMEW ofn{sizeof(ofn)};
         ofn.hwndOwner = hwnd;
-        ofn.lpstrFilter = filter.c_str();
+        ofn.lpstrFilter = pattern.c_str();
         ofn.lpstrFile = buf.data();
         ofn.nMaxFile = (DWORD)buf.size();
         ofn.lpstrInitialDir = m->folder.c_str();
@@ -438,18 +439,28 @@ public:
         Invalidate();
     }
 
-    void ExportAudio() {
+    // The edited audio; `enhance` also runs the export chain (rumble filter, compression, even loudness), unless the
+    // sound is already cleaned up (the same chain).
+    void ExportAudio(bool enhance) {
         const Meeting* m0 = Open();
         if (!m0 || !working.empty()) return;
         const Meeting m = *m0;
+        enhance = enhance && PlayablePath(m) != m.CleanPath();
         std::vector<std::pair<double, double>> spans;
         for (const auto& k : meeting_edit::Kept(m.duration, meeting_edit::Merged(m.cuts))) spans.push_back({k.start, k.end});
-        SetWorking(L"Exporting…");
+        SetWorking(enhance ? L"Exporting and enhancing…" : L"Exporting…");
         const std::wstring src = PlayablePath(m), out = m.EditedAudioPath();
         MeetingStore::UseFolder(m.id, true);
-        Worker([m, src, out, spans] {
+        Worker([m, src, out, spans, enhance] {
             std::wstring err;
-            const bool ok = ExportSpans(src, spans, out, &err);
+            bool ok;
+            if (enhance) {
+                const std::wstring joined = m.folder + L"\\.exporting-" + NewUuid() + L".m4a";
+                ok = ExportSpans(src, spans, joined, &err) && EnhanceAudioFile(joined, out, false, &err);
+                DeleteFileW(joined.c_str());
+            } else {
+                ok = ExportSpans(src, spans, out, &err);
+            }
             MeetingStore::UseFolder(m.id, false);
             RunOnUi([m, ok, err] {
                 Win* w = Instance();
@@ -518,6 +529,32 @@ public:
 
     static Win* Instance();
 
+    // "Clean up the sound" / "Use the original sound". `redo`: cleaned up again even when clean.m4a is there.
+    void SetCleanSound(bool on, bool redo) {
+        const Meeting* m = Open();
+        if (!m) return;
+        const std::wstring id = m->id;
+        if (!on) {
+            UseOriginalSound(id);
+            ed.status = L"Playing the original sound";
+            Invalidate();
+            return;
+        }
+        SetWorking(L"Cleaning up the sound…");
+        auto done = [id](const std::wstring& error) {
+            Win* w = Instance();
+            if (!w) return;
+            w->working.clear();
+            if (w->selected == id) w->ed.status = error.empty() ? std::wstring(kSoundCleanedMessage) : L"Couldn't clean up the sound: " + error;
+            w->Invalidate();
+        };
+        if (redo) {
+            CleanUpSound(id, done);
+        } else {
+            UseCleanSound(id, done);
+        }
+    }
+
     // ---------- menus ----------
 
     int PopupAt(HMENU menu, const RECT& under) {
@@ -533,6 +570,7 @@ public:
         if (!m) return;
         HMENU menu = CreatePopupMenu(), formats = CreatePopupMenu();
         const bool canSave = FileExists(PlayablePath(*m)) && working.empty();
+        AppendMenuW(menu, MF_STRING | (canSave ? 0 : MF_GRAYED), 11, L"Edited audio, enhanced (.m4a)");
         AppendMenuW(menu, MF_STRING | (canSave ? 0 : MF_GRAYED), 10, L"Edited audio (.m4a)");
         const auto available = AudioFormatsFor(*m);
         for (size_t i = 0; i < available.size(); ++i) AppendMenuW(formats, MF_STRING, 40 + (UINT_PTR)available[i], AudioFormatLabel(available[i]));
@@ -543,7 +581,7 @@ public:
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         for (int i = 0; i < 3; ++i) AppendMenuW(menu, MF_STRING, 30 + i, (std::wstring(L"Full transcript: ") + ExportTitle(kinds[i])).c_str());
         const int id = PopupAt(menu, r);
-        if (id == 10) ExportAudio();
+        if (id == 10 || id == 11) ExportAudio(id == 11);
         if (id >= 40 && id < 44) SaveAudio((AudioFormat)(id - 40));
         if (id >= 20 && id < 24) ExportTranscript(kinds[id - 20], true);
         if (id >= 30 && id < 33) ExportTranscript(kinds[id - 30], false);
@@ -601,8 +639,20 @@ public:
         AppendMenuW(menu, MF_STRING | busy, 3, L"Shorten long pauses (over 1 s)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | busy, 4, L"All of the above");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        const Meeting* m = Open();
+        const bool clean = m && PlayablePath(*m) == m->CleanPath();
+        const UINT sound = m && working.empty() && !CleaningUpSound(m->id) && FileExists(OriginalAudioPath(*m)) ? 0 : MF_GRAYED;
+        if (clean) {
+            if (SoundCleanupOutdated(*m)) AppendMenuW(menu, MF_STRING | sound, 5, L"Clean up the sound again (improved)");
+            AppendMenuW(menu, MF_STRING | sound, 6, L"Use the original sound");
+        } else {
+            AppendMenuW(menu, MF_STRING | sound, 5, L"Clean up the sound (even out levels, soften harsh sounds)");
+        }
         const int id = PopupAt(menu, r);
-        if (id) CleanUp(id == 1 || id == 4, id == 2 || id == 4, id == 3 || id == 4);
+        if (id >= 1 && id <= 4) CleanUp(id == 1 || id == 4, id == 2 || id == 4, id == 3 || id == 4);
+        if (id == 5) SetCleanSound(true, clean);
+        if (id == 6) SetCleanSound(false, false);
     }
 
     // The right-click menu shared by the list and the gallery: it acts on the picked recordings (the one clicked joins

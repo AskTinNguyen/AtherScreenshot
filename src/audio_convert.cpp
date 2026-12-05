@@ -1,5 +1,7 @@
 #include "audio_convert.h"
 
+#include "common.h"  // first: Windows without min/max macros
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
