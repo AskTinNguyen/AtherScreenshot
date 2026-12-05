@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import XCTest
 @testable import AtherScreenshot
 
@@ -292,6 +293,38 @@ final class MeetingEditTests: XCTestCase {
         XCTAssertEqual(store.meeting(a.id)?.notes, "typed in A")
         XCTAssertEqual(store.meeting(b.id)?.notes, "B's own notes")
         XCTAssertEqual(MeetingStore.read(a.folder)?.notes, "typed in A")
+    }
+
+    /// Opening a short meeting while a longer one is on screen (the voice recorder's "Open the recording") must not
+    /// read past the end of the new, shorter word list while the transcript redraws.
+    @MainActor
+    func testSwitchingToAShorterMeetingRedrawsSafely() throws {
+        _ = NSApplication.shared
+        let store = MeetingStore()
+        store.loadIfNeeded()
+        var long = MeetingTests.sampleMeeting(folder: store.root.appendingPathComponent("long-\(UUID().uuidString)"))
+        long.title = "Long"
+        var short = Meeting()
+        short.title = "Short"
+        short.transcript = .done
+        short.duration = 2
+        short.lines = MeetingTranscript.lines(MeetingTests.words("Hi.", from: 0), speaker: .me)
+        short.folder = store.root.appendingPathComponent("short-\(UUID().uuidString)")
+        store.save(long); store.save(short)
+        defer { try? FileManager.default.removeItem(at: long.folder); try? FileManager.default.removeItem(at: short.folder) }
+        let model = MeetingsModel(store: store)
+        model.peaksProvider = { _ in [] }
+        model.selectedID = long.id
+        let w = MeetingsWindow(model: model, register: false)
+        w.window.setContentSize(NSSize(width: 1000, height: 700))
+        w.window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertGreaterThan(model.words.count, 10)
+        model.selectedID = short.id
+        w.window.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertEqual(model.words.map(\.word.text), ["Hi."])
+        w.window.orderOut(nil)
     }
 
     @MainActor

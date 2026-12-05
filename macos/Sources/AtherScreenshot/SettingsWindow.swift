@@ -78,10 +78,12 @@ private let rows: [Row] = {
         Row(key: "MeetingSummarize", title: "Summarize with Apple Intelligence (on this Mac): summary, decisions, action items", section: "Meetings",
             keywords: "meeting ai summary notes action items apple intelligence", kind: .toggle),
         Row(key: "MeetingEnhance", title: "Enhance exported audio (rumble filter, compression, even loudness)", section: "Meetings", keywords: "meeting audio edit export podcast clean loudness", kind: .toggle),
+        Row(key: "Recorder.Device", title: "Voice recorder (Boya Notra Neo)", section: "Meetings", keywords: "boya notra neo voice recorder bluetooth device collect import dictaphone", kind: .custom("recorder")),
         Row(key: "MeetingDetect", title: "Offer to record when a call starts (Zoom, Teams, Meet, Slack… using the microphone)", section: "Meetings",
             keywords: "meeting detect call automatic notify", kind: .toggle),
         Row(key: "AllowAgents", title: "Allow AI agents (MCP): Claude Code, Codex and other agents on this Mac can take screenshots, record and search the gallery",
             section: "AI agents", keywords: "mcp claude codex agent automation llm", kind: .toggle),
+        Row(key: "Agents.Clients", title: "Connect your AI apps", section: "AI agents", keywords: "mcp claude desktop code codex chatgpt antigravity gemini cursor connect one click setup", kind: .custom("agentClients")),
         Row(key: "AgentPort", title: "Agent port (127.0.0.1 only)", section: "AI agents", keywords: "mcp", kind: .number(1024...65535, 1, ""), shownWhen: "AllowAgents"),
         Row(key: "QuickPrompts.Open", title: "Your prompts and the team's", section: "QuickPrompts", keywords: "prompt snippet phrase text expansion library team", kind: .custom("open")),
         Row(key: "QuickPrompts.Access", title: "Accessibility", section: "QuickPrompts", keywords: "permission privacy prompt keyboard", kind: .custom("access")),
@@ -213,7 +215,9 @@ struct SettingsView: View {
                 login = SMAppService.mainApp.status == .enabled
             })).tint(Color(nsColor: Theme.accent))
         case .custom(let id):
-            if id.hasPrefix("meeting") { MeetingSettingsRow(id: id, title: row.title) } else { QuickPromptsSettingsRow(id: id) }
+            if id == "agentClients" { AgentClientsRow() }
+            else if id == "recorder" { RecorderSettingsRow() }
+            else if id.hasPrefix("meeting") { MeetingSettingsRow(id: id, title: row.title) } else { QuickPromptsSettingsRow(id: id) }
         case .hotkey(let cmd):
             HStack {
                 VStack(alignment: .leading, spacing: 2) {

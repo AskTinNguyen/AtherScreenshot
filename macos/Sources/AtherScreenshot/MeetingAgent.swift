@@ -65,7 +65,102 @@ enum MeetingTools {
             tool("import_audio", "Open an audio file to edit",
                  "Copies an audio file's sound (or a video's) into Meetings as a new meeting and transcribes it, so it can be read, cleaned up and exported like a recording. Returns its id.",
                  schema(["path": ["type": "string"], "title": ["type": "string"]], required: ["path"]), timeout: 300) { a in try await importAudio(a) },
+            tool("save_meeting_audio", "Save a meeting's audio in another format",
+                 "Saves a meeting's whole recording as m4a (AAC), wav (16-bit), flac (lossless) or original (a voice recorder's own .ogg file, when the meeting came from one), next to its other files. Returns the file path. MP3 isn't available.",
+                 schema(["id": meetingID, "format": ["type": "string", "enum": AudioFormat.allCases.map(\.rawValue)]], required: ["format"]), timeout: 300) { a in try await saveAudio(a) },
+            tool("clean_up_sound", "Clean up a meeting's sound",
+                 "Removes background noise and room sound from a meeting's recording (Apple's on-device voice isolation), filters rumble, evens out levels and brings speech to podcast loudness, saved as clean.m4a. The meeting then plays, transcribes and exports the cleaned-up sound. on: false switches back to the original, which is always kept. Run transcribe_meeting afterwards for a transcript from the clearer sound.",
+                 schema(["id": meetingID, "on": ["type": "boolean", "description": "Default true. false: use the original sound."]]), timeout: 900) { a in try await cleanSound(a) },
+            tool("recorder_status", "Voice recorder status",
+                 "The Boya Notra Neo voice recorder set up on this Mac: whether there is one, its serial number, whether recordings are being collected over Bluetooth, what it's doing now, and the last recording collected.",
+                 schema([:]), readOnly: true) { _ in recorderStatus() },
+            tool("record_on_recorder", "Record on the voice recorder",
+                 "Starts or stops a recording on the Boya Notra Neo set up on this Mac (its red light shows it's recording). Stopping waits up to wait_seconds for the recording to be collected and returns it as a meeting. Some firmware doesn't keep recordings started over Bluetooth: then stop returns collected: false and the person should press Record on the device.",
+                 schema(["action": ["type": "string", "enum": ["start", "stop"]],
+                         "wait_seconds": ["type": "number", "minimum": 0, "maximum": 600, "description": "For stop. Default 30."]], required: ["action"]),
+                 timeout: 620) { a in try await recordOnRecorder(a) },
+            tool("collect_from_recorder", "Collect from the voice recorder",
+                 "Makes sure recordings are being collected from the Boya Notra Neo set up on this Mac, checks for a new one now, and waits up to wait_seconds for one to arrive (recorded and stopped on the device). A collected recording becomes a meeting (transcribed like any other) and is returned. Setting a recorder up the first time needs the person at the Mac.",
+                 schema(["wait_seconds": ["type": "number", "minimum": 0, "maximum": 600, "description": "Default 30."]]), timeout: 620) { a in try await collect(a) },
         ]
+    }
+
+    // MARK: voice recorder
+
+    @MainActor
+    static func saveAudio(_ a: JSON) async throws -> JSON {
+        let m = try find(a)
+        guard let f = MCP.str(a["format"]).flatMap(AudioFormat.init(rawValue:)) else { throw MCP.failed("format: one of m4a, wav, flac, original.") }
+        let u = try await AudioConvert.save(m, as: f)
+        return ["id": m.id.uuidString, "path": u.path, "format": f.rawValue]
+    }
+
+    @MainActor
+    static func cleanSound(_ a: JSON) async throws -> JSON {
+        let m = try find(a)
+        if MCP.bool(a["on"]) == false {
+            SoundCleanup.useOriginal(m.id)
+            return ["id": m.id.uuidString, "sound": "original", "audio": m.originalAudioURL.path]
+        }
+        let isolated = try await SoundCleanup.use(m.id)
+        return ["id": m.id.uuidString, "sound": "cleaned", "voice_isolation": isolated, "audio": m.cleanURL.path,
+                "original_audio": m.originalAudioURL.path]
+    }
+
+    @MainActor
+    static func recordOnRecorder(_ a: JSON) async throws -> JSON {
+        let c = NeoCollector.shared
+        guard c.hasDevice else { return recorderStatus() }
+        switch MCP.str(a["action"]) {
+        case "start":
+            c.startRecording()
+            return ["recording": true, "note": "Recording on the recorder. Call record_on_recorder with action stop to end it."]
+        case "stop":
+            guard c.recordingSince != nil else { throw MCP.failed("No recording was started from this Mac.") }
+            let wait = min(600, max(0, MCP.num(a["wait_seconds"]) ?? 30))
+            guard let id = await c.stopRecording(wait: wait), let m = MeetingStore.shared.meeting(id) else {
+                return ["recording": false, "collected": false,
+                        "note": "The recorder stopped but no recording came. Its firmware may not keep recordings started over Bluetooth: ask the person to press Record on the device, then use collect_from_recorder."]
+            }
+            var j = brief(m); j["collected"] = true
+            return j
+        default:
+            throw MCP.failed("action: start or stop.")
+        }
+    }
+
+    @MainActor
+    static func recorderStatus() -> JSON {
+        let c = NeoCollector.shared
+        var j: JSON = ["set_up": c.hasDevice, "collecting": c.running, "status": c.statusText]
+        if !c.deviceSerial.isEmpty { j["serial"] = c.deviceSerial }
+        if let t = c.lastTake { j["last_recording"] = ISO8601DateFormatter().string(from: t) }
+        if let id = c.lastTakeID { j["last_meeting_id"] = id.uuidString }
+        if let g = c.micGain { j["mic_gain_db"] = g }
+        if let b = c.battery { j["battery_percent"] = b }
+        if let n = c.noiseReduction { j["recorder_noise_reduction"] = n }
+        if let st = c.storage { j["storage_free_mb"] = st.freeKB / 1024; j["storage_total_mb"] = st.totalKB / 1024 }
+        j["recording"] = c.recordingSince != nil
+        if !c.hasDevice { j["how_to_set_up"] = "The person at the Mac opens Meetings and clicks “Connect a voice recorder…” (once)." }
+        return j
+    }
+
+    @MainActor
+    static func collect(_ a: JSON) async throws -> JSON {
+        let c = NeoCollector.shared
+        guard c.hasDevice else { throw MCP.failed("No voice recorder is set up on this Mac. The person at the Mac sets one up once: Meetings › “Connect a voice recorder…”.") }
+        let since = Date()
+        c.checkNow()
+        let wait = min(600, max(0, MCP.num(a["wait_seconds"]) ?? 30))
+        guard let id = await c.waitForTake(after: since, timeout: wait), let m = MeetingStore.shared.meeting(id) else {
+            var j = recorderStatus()
+            j["collected"] = false
+            j["note"] = "No new recording arrived. Record and stop one on the device, then call again."
+            return j
+        }
+        var j = brief(m)
+        j["collected"] = true
+        return j
     }
 
     // MARK: resolving
@@ -90,7 +185,7 @@ enum MeetingTools {
             "id": m.id.uuidString, "title": m.title, "created": ISO8601DateFormatter().string(from: m.created),
             "duration": r(m.duration), "edited_duration": r(MeetingEdit.editedDuration(m)), "sources": m.sourcesLabel,
             "transcript": m.transcript.rawValue, "lines": m.lines.count, "markers": m.markers.count, "has_summary": m.summary.map { !$0.isEmpty } ?? false,
-            "folder": m.folder.path, "audio": m.audioURL.path, "transcript_json": m.agentURL.path, "transcript_md": m.markdownURL.path,
+            "folder": m.folder.path, "audio": m.playableURL.path, "sound_cleaned": m.soundIsClean, "transcript_json": m.agentURL.path, "transcript_md": m.markdownURL.path,
         ]
         if m.imported { j["imported"] = true }
         if let e = m.transcriptError { j["transcript_error"] = e }
@@ -165,7 +260,7 @@ enum MeetingTools {
         }
         j["id"] = m.id.uuidString
         j["folder"] = m.folder.path
-        j["files"] = ["audio": m.audioURL.path, "transcript_md": m.markdownURL.path, "transcript_json": m.agentURL.path,
+        j["files"] = ["audio": m.playableURL.path, "original_audio": m.originalAudioURL.path, "transcript_md": m.markdownURL.path, "transcript_json": m.agentURL.path,
                       "edited_audio": FileManager.default.fileExists(atPath: m.editedAudioURL.path) ? m.editedAudioURL.path as Any : NSNull() as Any]
         if m.transcript == .running || m.transcript == .pending { j["note"] = "The transcript isn't finished yet; call get_meeting again." }
         if let e = m.transcriptError { j["transcript_error"] = e }
@@ -211,7 +306,8 @@ enum MeetingTools {
         var files: JSON = [:]
         if MCP.bool(a["audio"]) ?? true {
             try await MeetingEdit.exportAudio(source: m.playableURL, duration: m.duration, cuts: m.cuts,
-                                              enhance: MCP.bool(a["enhance"]) ?? Settings.shared.bool("MeetingEnhance"), to: m.editedAudioURL)
+                                              enhance: (MCP.bool(a["enhance"]) ?? Settings.shared.bool("MeetingEnhance")) && !m.soundIsClean,
+                                              to: m.editedAudioURL)
             files["audio"] = m.editedAudioURL.path
         }
         let edited = MCP.bool(a["edited"]) ?? true

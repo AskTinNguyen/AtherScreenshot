@@ -197,7 +197,18 @@ Record a meeting's sound, then read, clean up and share it. Everything happens o
   - **Edited audio:** `edited.m4a`, joined with short fades. **Enhance** adds a rumble filter, gentle compression and even loudness.
   - **Transcript:** Markdown, text, SRT or JSON, with the cuts left out and re-timed, or in full.
 - **Any audio:** "Open audio to edit…", or drop a file on the Meetings window: podcasts, voice memos or a video's sound get the same transcript, clean-up and export.
-- **AI agents:** `start_meeting_recording`, `stop_meeting_recording`, `add_meeting_marker`, `list_meetings`, `get_meeting`, `edit_meeting`, `export_meeting`, `transcribe_meeting` and `import_audio` (see [AI agents](#ai-agents-mcp)).
+- **Save the recording as:** Export › Whole recording as M4A, WAV (for audio editors), FLAC (lossless) or, for a voice recorder's meeting, its original `.ogg` file. MP3 isn't offered: macOS has no MP3 encoder.
+- **Clean up the sound:** Clean up › **Clean up the sound** rebuilds peaks the recorder cut off (clipping), mutes a recorder's start click, softens harsh "s" sounds and breath pops, removes background noise and room sound with Apple's on-device voice isolation, filters rumble, evens out levels and brings speech to an even, podcast-like loudness (peaks stay below −1 dB). It's saved as `clean.m4a` next to the recording, which is then played, transcribed and exported. **Use the original sound** switches back; the original is never changed. Voice isolation needs macOS 13 or later (the higher-quality model, macOS 15); it can't add back detail a recording never had, such as the high frequencies the Neo's low bitrate leaves out.
+- **Voice recorder (Boya Notra Neo):** its recordings come in over Bluetooth and become meetings, transcribed like any other.
+  - **Set up once per Mac:** Meetings sidebar › **Connect a voice recorder…** (or Settings › Meetings, or "Collect recordings from Boya Notra Neo" in the palette). Turn the recorder on, unplug its USB cable (on USB it switches Bluetooth off) and close the Boya app on your phone (the Neo talks to one device at a time). The Mac lists every Neo it finds, closest first, so in an office you pick yours (hold it next to the Mac); a short test recording proves it works.
+  - **Only yours:** the Mac remembers that one recorder and leaves other Neos alone. Each Mac sets up its own.
+  - **Then:** while Ather Screenshot runs, each recording you stop on the Neo lands in Meetings within seconds. The original file is kept next to it as `recorder.ogg`. A recording the Neo offers again isn't collected twice.
+  - **Cleaner sound:** new recordings get **Clean up the sound** automatically (turn it off in Settings › Meetings).
+  - **Mic level:** if your voice sounds crunchy (clipped), lower the recorder's microphone from 24 dB to 18 dB in Settings › Meetings or the sidebar card's menu; it's set on the recorder itself, so it fixes new recordings at the source. When a recording clips, Ather Screenshot offers this once.
+  - **Control it from the Mac:** the sidebar card's menu (or "Boya Notra Neo: start / stop recording on it" in the palette) starts and stops a recording on the Neo; its red light shows it's recording, and the recording lands in Meetings when it stops. Some firmware doesn't keep recordings started over Bluetooth: if nothing arrives, the app says so, and the Record button on the device always works. Settings › Meetings also turns the Neo's own noise reduction on or off (best left off with Clean up the sound) and shows its mic level, battery and free space.
+  - **The sidebar card** shows what it's doing; its switch pauses collecting so the Boya app can connect again, and its menu checks now, sets up another recorder or forgets this one.
+  - **Limits of the device:** over Bluetooth the Neo hands over only new recordings that the Boya app hasn't synced; older ones come from the Boya app (Share › Export) through "Open audio to edit…". Its USB-C port carries no files.
+- **AI agents:** `start_meeting_recording`, `stop_meeting_recording`, `add_meeting_marker`, `list_meetings`, `get_meeting`, `edit_meeting`, `export_meeting`, `transcribe_meeting`, `import_audio`, `save_meeting_audio`, `clean_up_sound`, `recorder_status`, `record_on_recorder` and `collect_from_recorder` (see [AI agents](#ai-agents-mcp)).
 
 ### Bug reports
 
@@ -415,7 +426,8 @@ Commands typed in a terminal run directly. Commands from `atherscreenshot://` li
 AI agents such as Claude Code and Codex can drive Ather Screenshot through the [Model Context Protocol](https://modelcontextprotocol.io): take screenshots while they playtest, record a gameplay session and mark moments in it, look through the recording frame by frame, read on-screen text and find earlier captures. It works the same on Windows and the Mac.
 
 1. Turn on **Settings › AI agents › Allow AI agents (MCP)**, or run "Allow AI agents (MCP)" from the palette. It's off until you do.
-2. Run **"Copy AI agent setup (MCP)"** from the palette and paste what fits your agent. For Claude Code:
+2. **On the Mac, one click:** Settings › AI agents › **Connect your AI apps** lists Claude, Claude Code, Codex and ChatGPT, Antigravity and Cursor. **Connect** adds Ather Screenshot to that app's MCP config (keeping a `.ather-backup` of the file and everything else in it) and turns on Allow AI agents; restart the app to finish. **Disconnect** removes only that entry.
+   Or run **"Copy AI agent setup (MCP)"** from the palette and paste what fits your agent. For Claude Code:
    ```
    claude mcp add ather-screenshot -- "C:\Users\you\AppData\Local\Programs\AtherScreenshot\AtherScreenshot.exe" --mcp
    claude mcp add ather-screenshot -- "/Applications/Ather Screenshot.app/Contents/MacOS/AtherScreenshot" --mcp

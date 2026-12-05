@@ -15,6 +15,8 @@ enum Cmd: String, CaseIterable {
     case pauseMeeting = "PauseMeeting"
     case meetings = "Meetings"
     case openAudio = "OpenAudioToEdit"
+    case collectRecorder = "CollectFromRecorder"
+    case recordOnRecorder = "RecordOnRecorder"
     case copyLastBug = "CopyLastBugReport"
     case openBugsFolder = "OpenBugReportsFolder"
     case ruler = "ScreenRuler"
@@ -90,6 +92,8 @@ let kCmds: [CmdDef] = [
     CmdDef(cmd: .pauseMeeting, title: "Pause / resume meeting recording", keywords: "meeting break hold continue audio", icon: "pause.circle", hotkey: "", capture: false),
     CmdDef(cmd: .meetings, title: "Meetings (recordings, transcripts, audio editor)", keywords: "meeting call transcript notes summary audio edit podcast library list play", icon: "waveform", hotkey: "", capture: false),
     CmdDef(cmd: .openAudio, title: "Open audio to edit…", keywords: "audio podcast voice memo m4a mp3 wav edit transcribe clean filler words import", icon: "waveform.badge.plus", hotkey: "", capture: false),
+    CmdDef(cmd: .recordOnRecorder, title: "Boya Notra Neo: start / stop recording on it", keywords: "boya notra neo voice recorder record start stop remote dictaphone", icon: "record.circle.fill", hotkey: "", capture: false),
+    CmdDef(cmd: .collectRecorder, title: "Collect recordings from Boya Notra Neo: start / stop", keywords: "boya notra neo voice recorder bluetooth pull import transfer device dictaphone ogg meeting transcript", icon: "record.circle", hotkey: "", capture: false),
     CmdDef(cmd: .copyLastBug, title: "Copy last bug report", keywords: "bug clipboard paste slack files clip logs", icon: "doc.on.doc", hotkey: "", capture: false),
     CmdDef(cmd: .openBugsFolder, title: "Open bug reports folder", keywords: "bug finder directory files bundles", icon: "folder", hotkey: "", capture: false),
     CmdDef(cmd: .ruler, title: "Screen ruler", keywords: "measure pixels distance size length angle", icon: "ruler", hotkey: "", capture: true),
@@ -147,6 +151,6 @@ let kCliNames: [String: Cmd] = [
     "region": .region, "fullscreen": .fullscreen, "monitor": .monitor, "window": .window, "last": .lastRegion,
     "scroll": .scrolling, "ruler": .ruler, "ocr": .ocr, "color": .colorPicker, "record": .recordVideo,
     "gif": .recordGif, "recordwindow": .recordWindow, "stop": .stopRecording, "pause": .pauseRecording,
-    "meeting": .recordMeeting, "mark": .markMeeting, "meetings": .meetings,
+    "meeting": .recordMeeting, "mark": .markMeeting, "meetings": .meetings, "neo": .collectRecorder, "neo-record": .recordOnRecorder,
     "history": .history, "palette": .palette, "folder": .openFolder, "settings": .settings, "quit": .quit,
 ]

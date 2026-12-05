@@ -10,6 +10,17 @@
 - **Updates:** from 0.0.2 on, the Mac app updates itself too ("Check for updates…" in the menu bar or the palette). Run it from Applications, not from the disk image.
 - **Controllers:** on the Mac, Xbox, PlayStation and MFi controllers work directly.
 
+## Next update (Mac): voice recorder, audio formats and one-click AI apps
+
+- **Boya Notra Neo voice recorder:** connect it once (Meetings › Connect a voice recorder…). The Mac finds the recorders nearby, closest first, so you pick yours, and a test recording proves it. Then every recording you stop on it lands in Meetings within seconds over Bluetooth, transcribed on your Mac, with the original file kept. Only your recorder is used; pause it from the Meetings sidebar to hand it back to the Boya app.
+- **Clean up the sound:** one click (Clean up › Clean up the sound) removes background noise with Apple's on-device voice isolation, evens out levels and brings speech to podcast loudness. Clipped peaks are rebuilt first, so a loud voice sounds less crunchy; harsh "s" sounds and breath pops are softened, a recorder's start click is muted, and a little of the room is kept so voices sound natural. Voice recorder recordings get it automatically. The original is always kept, and **Use the original sound** switches back.
+- **Control the voice recorder from the Mac:** start and stop a recording on it, turn its own noise reduction on or off, and see its battery and free space.
+- **Voice recorder mic level:** lower the Neo's microphone to 18 dB when your voice clips (Settings › Meetings, or the sidebar card); the app suggests it when a recording clips.
+- **Save a recording as M4A, WAV or FLAC** (or a voice recorder's original file) from Export.
+- **Connect your AI apps in one click:** Settings › AI agents connects Claude, Claude Code, Codex and ChatGPT, Antigravity and Cursor, with a backup of each app's config.
+- **New agent tools:** `recorder_status`, `collect_from_recorder`, `save_meeting_audio`, `clean_up_sound` and `record_on_recorder`.
+- **Fixed:** opening a short meeting while a longer one was on screen could close the app.
+
 ## What's new in this update (Mac, build 0.0.2.15): Meetings, a meeting recorder and audio editor
 
 Record a call's sound, get a transcript that says who spoke, and edit the audio by editing the text. Everything happens on

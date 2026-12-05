@@ -27,6 +27,7 @@ final class Settings: ObservableObject {
             "VoiceCommands": false, "LogPaths": "", "PreRollSeconds": 10, "LogMaxMB": 20, "CloudVietnamese": false,  // bug reports
             "MeetingSystemAudio": true, "MeetingMicrophone": true, "MeetingApp": "", "MeetingMicDevice": "",  // meetings
             "MeetingTranscribe": true, "MeetingLanguage": "", "MeetingSummarize": true, "MeetingDetect": true, "MeetingEnhance": true,
+            "RecorderAutoCollect": false, "RecorderCleanSound": true, "RecorderMicGain": 0, "RecorderDeviceID": "", "RecorderDeviceSerial": "", "RecorderDeviceName": "",  // Boya Notra Neo (this Mac's)
             "ExpandAsYouType": true, "WelcomeShown": false, "SkipFullscreen": true, "ExcludedApps": "", "TeamFile": "",  // QuickPrompts
         ]
         for c in kCmds { m["Hotkey." + c.cmd.rawValue] = c.hotkey }

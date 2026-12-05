@@ -241,6 +241,27 @@ final class MeetingsModel: ObservableObject {
         status = "Redone"
     }
 
+    /// Clean up the sound (voice isolation, even loudness) or go back to the original. Playback picks up the change.
+    func setCleanSound(_ on: Bool) {
+        guard let id = selectedID else { return }
+        if !on {
+            MainActor.assumeIsolated { SoundCleanup.useOriginal(id, store: store) }
+            status = "Playing the original sound"
+            return
+        }
+        working = "Cleaning up the sound…"
+        Task { @MainActor in
+            do {
+                let isolated = try await SoundCleanup.use(id, store: store)
+                working = ""
+                if selectedID == id { status = isolated ? SoundCleanup.doneMessage : SoundCleanup.noIsolationMessage }
+            } catch {
+                working = ""
+                status = "Couldn't clean up the sound: \(error.localizedDescription)"
+            }
+        }
+    }
+
     func cleanUp(fillers: Bool, repeats: Bool, pauses: Bool) {
         guard let m0 = meeting else { return }
         working = "Cleaning up…"
@@ -330,6 +351,7 @@ final class MeetingsModel: ObservableObject {
 
     func exportAudio(enhance: Bool) {
         guard let m = meeting else { return }
+        let enhance = enhance && !m.soundIsClean  // the cleaned-up sound already went through the same chain
         working = enhance ? "Exporting and enhancing…" : "Exporting…"
         let out = m.editedAudioURL
         Task { @MainActor in
@@ -342,6 +364,22 @@ final class MeetingsModel: ObservableObject {
             } catch {
                 working = ""
                 status = "Export failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func saveAudio(as format: AudioFormat) {
+        guard let m = meeting else { return }
+        working = "Saving \(format.rawValue.uppercased())…"
+        Task { @MainActor in
+            do {
+                let u = try await AudioConvert.save(m, as: format)
+                working = ""
+                status = "Saved \(u.lastPathComponent)"
+                Output.reveal(u)
+            } catch {
+                working = ""
+                status = "Couldn't save: \(error.localizedDescription)"
             }
         }
     }
@@ -527,6 +565,8 @@ struct MeetingsSidebar: View {
                 .padding(.horizontal, 8)
             }
             Rectangle().fill(col(Theme.border)).frame(height: 1)
+            RecorderCard()
+            Rectangle().fill(col(Theme.border)).frame(height: 1)
             Button { MeetingsWindow.openAudio() } label: {
                 Label("Open audio to edit…", systemImage: "waveform.badge.plus").frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -709,6 +749,11 @@ struct MeetingDetail: View {
             Section("Audio") {
                 Button("Edited audio, enhanced (.m4a)") { m.exportAudio(enhance: true) }
                 Button("Edited audio (.m4a)") { m.exportAudio(enhance: false) }
+            }
+            Section("Whole recording as") {
+                ForEach(AudioFormat.allCases.filter { $0 != .original || (m.meeting.map { AudioConvert.original(of: $0) != nil } ?? false) }) { f in
+                    Button(f.title) { m.saveAudio(as: f) }
+                }
             }
             Section("Edited transcript") {
                 ForEach(MeetingExport.allCases, id: \.self) { k in Button(k.title) { m.exportTranscript(k, edited: true) } }
@@ -914,7 +959,7 @@ struct TranscriptEditor: View {
         }
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { k in
             if k.modifiers.contains(.option) { m.skip(k.key == .leftArrow ? -15 : 15); return .handled }
-            guard let f = m.focus ?? m.anchor else { return .ignored }
+            guard let f = m.focus ?? m.anchor, !m.words.isEmpty else { return .ignored }
             let n = max(0, min(m.words.count - 1, f + (k.key == .leftArrow ? -1 : 1)))
             if k.modifiers.contains(.shift) { m.focus = n } else { m.anchor = n; m.focus = n }
             m.seek(m.words[n].word.start)
@@ -930,6 +975,13 @@ struct TranscriptEditor: View {
                 Button("Shorten long pauses (over 1 s)") { m.cleanUp(fillers: false, repeats: false, pauses: true) }
                 Divider()
                 Button("All of the above") { m.cleanUp(fillers: true, repeats: true, pauses: true) }
+                Divider()
+                if meeting.soundIsClean {
+                    if SoundCleanup.isOutdated(meeting) { Button("Clean up the sound again (improved)") { m.setCleanSound(true) } }
+                    Button("Use the original sound") { m.setCleanSound(false) }
+                } else {
+                    Button("Clean up the sound (remove background noise, even out levels)") { m.setCleanSound(true) }
+                }
             } label: { Label("Clean up", systemImage: "wand.and.stars").font(.system(size: 12.5, weight: .semibold)) }
             .menuStyle(.borderlessButton).fixedSize()
             .padding(.horizontal, 10).padding(.vertical, 5)
@@ -1026,8 +1078,13 @@ struct WordChip: View {
     @ObservedObject var m: MeetingsModel
     let i: Int
 
+    // A chip left from a longer meeting can be redrawn once more after `words` shrank (another meeting was opened,
+    // or its transcript changed) and before its line drops it: draw nothing instead of reading past the end.
     var body: some View {
-        let w = m.words[i]
+        if m.words.indices.contains(i) { chip(m.words[i]) }
+    }
+
+    @ViewBuilder private func chip(_ w: MeetingsModel.Word) -> some View {
         let selected = m.selection?.contains(i) ?? false
         let current = m.isCurrent(w)
         Text(w.word.text)

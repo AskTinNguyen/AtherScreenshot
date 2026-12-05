@@ -141,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         QuickPromptsMac.shared.start()
         MeetingDetector.shared.apply()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MeetingPipeline.shared.resumePending() }
+        if !Settings.underTests { NeoCollector.shared.restore() }
 
         if afterUpdate {
             Toast.shared.show("Updated to Ather Screenshot \(AppDelegate.version)", "Your settings, captures and gallery are just as you left them.", ms: 6000)
@@ -468,6 +469,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .pauseMeeting: MeetingRecorder.current?.togglePause()
         case .meetings: MeetingsWindow.show()
         case .openAudio: MeetingsWindow.openAudio()
+        case .collectRecorder: MainActor.assumeIsolated { NeoCollector.shared.toggle() }
+        case .recordOnRecorder: MainActor.assumeIsolated { NeoCollector.shared.toggleRecording() }
         case .copyLastBug: BugReports.shared.copyLast(to: .general)
         case .openBugsFolder: BugReports.shared.openFolder()
         case .checkUpdates: UpdateController.shared.check(manual: true)
