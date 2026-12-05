@@ -2153,6 +2153,26 @@ void ImportAudio(const std::wstring& path, std::function<void(const std::wstring
     });
 }
 
+void ImportAudioQuietly(const std::wstring& path, const std::wstring& title, bool transcribe,
+                        std::function<void(const std::wstring& id, const std::wstring& error)> done) {
+    auto& store = MeetingStore::Shared();
+    if (store.Root().empty()) return done({}, L"There's no captures folder to keep meetings in.");
+    const std::wstring folder = store.UniqueFolder(MeetingFolderName(FileCreated(path), title.empty() ? Stem(path) : title));
+    SHCreateDirectoryExW(nullptr, folder.c_str(), nullptr);
+    Worker([path, folder, title, transcribe, done] {
+        Meeting m;
+        std::wstring err;
+        const bool ok = ImportAudioFile(path, folder, transcribe, &m, &err);
+        RunOnUi([ok, m, err, title, transcribe, done]() mutable {
+            if (!ok) return done({}, err.empty() ? std::wstring(L"The import failed.") : err);
+            if (!title.empty()) m.title = title;
+            MeetingStore::Shared().Save(m);
+            done(m.id, {});
+            if (transcribe) TranscribeMeeting(m.id);
+        });
+    });
+}
+
 BitmapPtr MeetingsWindowSnapshot(const std::wstring& select, int width, int height, float scale, const std::vector<float>& peaks,
                                  MeetingsTab tab, const std::function<void(MeetingsEditor&, double*, std::wstring*)>& setup) {
     Win w;

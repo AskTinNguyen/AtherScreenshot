@@ -4,6 +4,7 @@
 // kept as recorder.ogg, decoded to meeting.m4a, its sound cleaned up and transcribed like any other. Settings keys are
 // the Mac's (RecorderDeviceID — the Bluetooth address in hex on Windows —, RecorderDeviceSerial, RecorderDeviceName,
 // RecorderAutoCollect, RecorderMicGain, RecorderCleanSound). UI thread, except where it says otherwise.
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -32,6 +33,13 @@ std::wstring NeoStatusText();
 // "Mic 24 dB · battery 71% · 7.6 GB free of 7.7 GB", as far as the recorder reported it.
 std::wstring NeoDeviceInfo();
 std::wstring NeoDeviceName();
+std::wstring NeoDeviceSerial();
+// What the recorder last reported (-1 / 0: not yet).
+struct NeoReadings {
+    int micGain = -1, battery = -1;
+    int64_t totalKB = 0, freeKB = 0;
+};
+NeoReadings NeoCurrentReadings();
 
 // At launch: resume collecting when RecorderAutoCollect is on and a recorder is set up.
 void NeoRestore();

@@ -14,6 +14,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "json.h"
 #include "media.h"
 #include "meeting_store.h"
 #include "ogg_opus.h"
@@ -62,7 +63,7 @@ HRESULT SetInput(IMFTransform* mft, const OggOpus& o, bool withHead) {
 }
 
 // Float output when offered, else 16-bit PCM. `isFloat`/`channels` say which.
-HRESULT SetOutput(IMFTransform* mft, bool* isFloat, int* channels) {
+HRESULT SetOutput(IMFTransform* mft, bool* isFloat, int* channels, int* rate) {
     ComPtr<IMFMediaType> pcm;
     for (DWORD i = 0;; ++i) {
         ComPtr<IMFMediaType> t;
@@ -72,6 +73,7 @@ HRESULT SetOutput(IMFTransform* mft, bool* isFloat, int* channels) {
         if (sub == MFAudioFormat_Float) {
             *isFloat = true;
             *channels = (int)MFGetAttributeUINT32(t.Get(), MF_MT_AUDIO_NUM_CHANNELS, 1);
+            *rate = (int)MFGetAttributeUINT32(t.Get(), MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000);
             return mft->SetOutputType(0, t.Get(), 0);
         }
         if (sub == MFAudioFormat_PCM && !pcm) pcm = t;
@@ -79,6 +81,7 @@ HRESULT SetOutput(IMFTransform* mft, bool* isFloat, int* channels) {
     if (!pcm) return MF_E_INVALIDMEDIATYPE;
     *isFloat = false;
     *channels = (int)MFGetAttributeUINT32(pcm.Get(), MF_MT_AUDIO_NUM_CHANNELS, 1);
+    *rate = (int)MFGetAttributeUINT32(pcm.Get(), MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000);
     return mft->SetOutputType(0, pcm.Get(), 0);
 }
 
@@ -145,8 +148,8 @@ bool DecodeOggOpusBytes(const std::string& data, PcmBuffer* out, std::wstring* e
     HRESULT hr = SetInput(mft.Get(), o, true);
     if (FAILED(hr)) hr = SetInput(mft.Get(), o, false);
     bool isFloat = true;
-    int channels = o.channels;
-    if (SUCCEEDED(hr)) hr = SetOutput(mft.Get(), &isFloat, &channels);
+    int channels = o.channels, rate = 48000;
+    if (SUCCEEDED(hr)) hr = SetOutput(mft.Get(), &isFloat, &channels, &rate);
     if (FAILED(hr)) {
         wchar_t msg[96];
         swprintf_s(msg, L"Windows' Opus decoder refused this recording (0x%08lX).", (unsigned long)hr);
@@ -191,12 +194,20 @@ bool DecodeOggOpusBytes(const std::string& data, PcmBuffer* out, std::wstring* e
     mft->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
     Drain(mft.Get(), isFloat, pcm);
     channels = std::max(1, channels);
-    // The encoder's lead-in (pre-skip) off the start, and anything past the last granule off the end.
-    size_t frames = pcm.size() / (size_t)channels;
-    size_t skip = std::min(frames, (size_t)o.preSkip);
+    rate = rate > 0 ? rate : 48000;
+    // The encoder's lead-in (pre-skip) off the start, and anything past the last granule off the end (granules count
+    // 48 kHz samples). Some decoders drop the lead-in themselves: then fewer frames came out than the stream holds, and
+    // only what is left over the recording's length is trimmed from the start.
+    const size_t frames = pcm.size() / (size_t)channels;
+    const auto at = [rate](uint64_t samples48) { return (size_t)(samples48 * (uint64_t)rate / 48000); };
+    size_t skip = std::min(frames, at(o.preSkip));
     size_t keep = frames - skip;
-    if (o.lastGranule > o.preSkip) keep = std::min(keep, (size_t)(o.lastGranule - o.preSkip));
-    out->rate = 48000;
+    if (o.lastGranule > o.preSkip) {
+        const size_t length = at(o.lastGranule - o.preSkip);
+        skip = frames > length ? std::min(at(o.preSkip), frames - length) : 0;
+        keep = std::min(frames - skip, length);
+    }
+    out->rate = rate;
     out->channels = channels;
     out->samples.assign(pcm.begin() + (ptrdiff_t)(skip * (size_t)channels), pcm.begin() + (ptrdiff_t)((skip + keep) * (size_t)channels));
     if (out->samples.empty()) return fail(L"The recording has no sound.");
@@ -227,7 +238,9 @@ ATHER_TEST(opus_decodes_ogg_with_windows_own_decoder) {
         CHECK(!ok && err == kNoOpusDecoderMessage);
         return;
     }
-    if (!ok) test::Note("decode failed");
+    if (!ok) test::Note("decode failed: " + ToUtf8(err));
+    test::Note("decoded " + std::to_string(pcm.Frames()) + " frames, " + std::to_string(pcm.channels) + " ch at " + std::to_string(pcm.rate) + " Hz");
+    std::printf("        opus decoded: %zu frames, %d ch, %d Hz\n", pcm.Frames(), pcm.channels, pcm.rate);
     CHECK(ok);
     CHECK_EQ(pcm.rate, 48000);
     CHECK_EQ(pcm.Frames(), (size_t)(50 * 960 - 312));

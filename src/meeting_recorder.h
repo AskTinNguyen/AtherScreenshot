@@ -46,7 +46,7 @@ bool MeetingPaused();
 double MeetingElapsed();
 void ToggleMeetingPause();
 // Marks this moment ("Marked moment N"). False when not recording.
-bool MarkMeetingMoment(const std::wstring& label = {});
+bool MarkMeetingMoment(const std::wstring& label = {}, double at = -1);  // at: recording time; -1 = now
 void StopMeetingRecording(bool discard = false, const std::wstring& reason = {});
 // The meeting being recorded (markers so far, title…), or null.
 const Meeting* RecordingMeeting();

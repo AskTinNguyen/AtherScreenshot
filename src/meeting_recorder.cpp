@@ -927,12 +927,12 @@ void ToggleMeetingPause() {
     Changed();
 }
 
-bool MarkMeetingMoment(const std::wstring& label) {
+bool MarkMeetingMoment(const std::wstring& label, double at) {
     if (!MeetingRecording()) return false;
     Meeting& m = g_session->meeting;
     MeetingMarker mk;
     mk.id = NewUuid();
-    mk.time = std::max(0.0, g_session->Elapsed());
+    mk.time = std::max(0.0, at >= 0 ? std::min(at, g_session->Elapsed()) : g_session->Elapsed());
     mk.label = label.empty() ? L"Marked moment " + std::to_wstring(m.markers.size() + 1) : label;
     m.markers.push_back(mk);
     g_session->markFlash = GetTickCount64();

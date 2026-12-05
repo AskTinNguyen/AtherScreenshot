@@ -32,6 +32,9 @@ void OpenAudioToEdit(HWND owner = nullptr);
 // Opening any audio (or a video's sound) as a meeting to edit: its sound copied into Meetings as meeting.m4a, then
 // transcribed when MeetingTranscribe is on. `done` gets the new meeting's id, or empty after a failure (shown as a toast).
 void ImportAudio(const std::wstring& path, std::function<void(const std::wstring& id)> done = {});
+// The same without toasts (AI agents): `done` gets the meeting's id, or empty and why. `transcribe` as MeetingTranscribe.
+void ImportAudioQuietly(const std::wstring& path, const std::wstring& title, bool transcribe,
+                        std::function<void(const std::wstring& id, const std::wstring& error)> done);
 // The blocking part (a worker thread with COM): the meeting for `path`, written into `folder`. False with `error`.
 bool ImportAudioFile(const std::wstring& path, const std::wstring& folder, bool transcribe, Meeting* out, std::wstring* error);
 

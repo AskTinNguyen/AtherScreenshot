@@ -440,6 +440,10 @@ std::wstring NeoDeviceName() {
     return n.empty() ? L"Boya Notra Neo" : n;
 }
 
+std::wstring NeoDeviceSerial() { return Get(L"RecorderDeviceSerial"); }
+
+NeoReadings NeoCurrentReadings() { return {g_ui.micGain, g_ui.battery, g_ui.totalKB, g_ui.freeKB}; }
+
 std::wstring NeoStatusText() {
     switch (g_ui.phase) {
         case NeoPhase::Off: return NeoHasDevice() ? L"Paused · the Boya app can use it" : L"Not set up";

@@ -11,6 +11,7 @@
 #include "capture.h"
 #include "library.h"
 #include "media.h"
+#include "meeting_agent.h"
 #include "ocr.h"
 #include "output.h"
 #include "quickprompts.h"
@@ -1189,21 +1190,26 @@ std::vector<Tool> AgentTools() {
                           "region wait for the person at the computer. Commands:" + commandList;
     tools.push_back(Make("run_command", "Run a palette command", runDesc.c_str(),
                          Schema("\"command\": {\"type\": \"string\", \"enum\": [" + commands + "]}", "\"command\""), RunCommandTool));
+    for (auto& t : MeetingAgentTools(g_host.settings)) tools.push_back(std::move(t));  // last, in the Mac's order
     return tools;
 }
 
-const char kInstructions[] =
-    "Ather Screenshot is a screenshot and screen-recording app running on this computer. Use it to see the screen and "
-    "to record what happens, e.g. while playtesting a game: take_screenshot to look (and keep tagged evidence), "
-    "start_recording / add_marker / stop_recording for gameplay sessions, get_video_frames to review a recording, "
-    "read_text to read on-screen text, list_captures to find earlier captures. Coordinates are physical screen pixels; "
-    "get_status lists the displays. Everything is saved in the user's captures folder and gallery.";
+std::string Instructions() {
+    return std::string(
+               "Ather Screenshot is a screenshot and screen-recording app running on this computer. Use it to see the screen and "
+               "to record what happens, e.g. while playtesting a game: take_screenshot to look (and keep tagged evidence), "
+               "start_recording / add_marker / stop_recording for gameplay sessions, get_video_frames to review a recording, "
+               "read_text to read on-screen text, list_captures to find earlier captures.") +
+           kMeetingAgentInstructions +
+           " Coordinates are physical screen pixels; get_status lists the displays. Everything is saved in the user's captures "
+           "folder and gallery.";
+}
 
 }  // namespace
 
 std::shared_ptr<mcp::Server> MakeAgentServer(AgentHost host) {
     g_host = std::move(host);
-    auto server = std::make_shared<mcp::Server>(mcp::ServerInfo{"ather-screenshot", "Ather Screenshot", ATHER_BUILD_STR, kInstructions},
+    auto server = std::make_shared<mcp::Server>(mcp::ServerInfo{"ather-screenshot", "Ather Screenshot", ATHER_BUILD_STR, Instructions()},
                                                 AgentTools());
     server->onUse = [](const std::optional<std::string>& client) {
         RunOnUi([name = client ? (client->empty() ? std::wstring(L"AI agent") : FromUtf8(*client)) : std::wstring()] {
@@ -1250,7 +1256,12 @@ ATHER_TEST(agent_tool_schemas_are_valid) {
         CHECK(!t.description.empty());
         CHECK_EQ(++seen[t.name], 1);
     }
-    CHECK(seen.size() >= 16u);
+    CHECK(seen.size() >= 32u);
+    // The Windows tools, then the meeting and voice-recorder tools, as on the Mac (AgentTests testToolsMatchWindows).
+    std::vector<std::string> names;
+    for (const auto& t : server->Tools()) names.push_back(t.name);
+    CHECK(names.size() > 15 && names[names.size() - 15] == "start_meeting_recording" && names.back() == "collect_from_recorder");
+    CHECK(names.size() > 16 && names[names.size() - 16] == "run_command");
     const Tool* run = nullptr;
     for (const auto& t : server->Tools())
         if (t.name == "run_command") run = &t;
