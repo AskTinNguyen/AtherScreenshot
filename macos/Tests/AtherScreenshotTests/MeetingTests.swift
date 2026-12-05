@@ -413,3 +413,19 @@ final class MeetingSpeechLiveTests: XCTestCase {
         XCTAssertFalse(lines.isEmpty)
     }
 }
+
+// Any language on a real recording (run by hand): ATHER_SPEECH_FILE=<audio> ATHER_SPEECH_LANG=vi-VN xcrun swift test --filter SpeechLanguageLiveTests
+final class SpeechLanguageLiveTests: XCTestCase {
+    func testTranscribeInLanguage() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["ATHER_SPEECH_FILE"] else { throw XCTSkip("set ATHER_SPEECH_FILE") }
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("speech-\(UUID().uuidString).\((path as NSString).pathExtension)")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let r = try await MeetingSpeech.transcribe(copy, language: env["ATHER_SPEECH_LANG"] ?? "")
+        print("ENGINE:", r.engine, "LOCALE:", r.locale, "WORDS:", r.words.count)
+        print("TEXT:", r.words.map(\.text).joined(separator: " ").prefix(600))
+        XCTAssertFalse(r.words.isEmpty)
+        XCTAssertTrue(zip(r.words, r.words.dropFirst()).allSatisfy { $0.start <= $1.start + 0.01 }, "words in time order")
+    }
+}

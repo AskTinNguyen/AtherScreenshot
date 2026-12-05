@@ -139,6 +139,33 @@ final class BoyaNeoTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: broken.configURL, encoding: .utf8), "{ not json", "a file it can't read is left alone")
     }
 
+    // A config kept elsewhere (dotfiles) and linked in stays a link; the real file gets the entry.
+    func testConnectWritesThroughSymlinks() throws {
+        let fm = FileManager.default
+        let real = fm.temporaryDirectory.appendingPathComponent("ather-real-\(UUID().uuidString).json")
+        try #"{"mcpServers":{}}"#.write(to: real, atomically: true, encoding: .utf8)
+        let c = client(.json, "json")
+        try fm.createSymbolicLink(at: c.configURL, withDestinationURL: real)
+        try c.connect()
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: c.configURL.path), real.path, "still a link")
+        XCTAssertTrue(try String(contentsOf: real, encoding: .utf8).contains("ather-screenshot"))
+        try c.disconnect()
+        XCTAssertFalse(try String(contentsOf: real, encoding: .utf8).contains("ather-screenshot"))
+    }
+
+    // A table written by hand with a quoted key is ours too: Connect replaces it instead of adding a duplicate table
+    // (which would make Codex reject the whole file).
+    func testTOMLRecognizesQuotedHeader() throws {
+        let c = client(.toml, "toml")
+        try "[mcp_servers.\"ather-screenshot\"]\ncommand = \"/old\"\n\n[other]\nx = 1\n".write(to: c.configURL, atomically: true, encoding: .utf8)
+        XCTAssertEqual(c.state, .otherCopy("another copy"))
+        try c.connect()
+        let text = try String(contentsOf: c.configURL, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "ather-screenshot").count - 1, 1, "one table")
+        XCTAssertTrue(text.contains("[other]\nx = 1"))
+        XCTAssertEqual(c.state, .on)
+    }
+
     func testTOMLConnectAddsAndRemovesOnlyItsTable() throws {
         let c = client(.toml, "toml")
         let before = "model = \"gpt-5\"\n\n[mcp_servers.rea]\ncommand = \"rea\"\n\n[desktop]\nfoo = 1\n"

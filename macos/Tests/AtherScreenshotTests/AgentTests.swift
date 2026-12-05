@@ -178,7 +178,7 @@ final class AgentTests: XCTestCase {
     func testToolsMatchWindows() {
         let tools = Agent.tools()
         let meetings = ["start_meeting_recording", "stop_meeting_recording", "add_meeting_marker", "list_meetings", "get_meeting",
-                        "edit_meeting", "export_meeting", "transcribe_meeting", "import_audio",
+                        "organize_meeting", "edit_meeting", "export_meeting", "transcribe_meeting", "import_audio",
                         "save_meeting_audio", "clean_up_sound", "recorder_status", "record_on_recorder", "collect_from_recorder"]  // Mac only: voice recorder
         XCTAssertEqual(Array(tools.map(\.name).suffix(meetings.count)), meetings)
         XCTAssertEqual(Array(tools.map(\.name).dropLast(meetings.count)), ["get_status", "list_windows", "take_screenshot", "start_recording", "stop_recording", "pause_recording",

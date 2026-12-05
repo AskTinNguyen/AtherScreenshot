@@ -48,34 +48,61 @@ enum AudioConvert {
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
 
-    /// Writes `src` as `format` to `dst` (replacing it). Runs off the main thread.
+    /// The meeting's own files, which a saved copy must never replace (names compared ignoring case, like the disk).
+    static let reservedNames: Set<String> = [
+        "meeting.m4a", "clean.m4a", "edited.m4a", NeoCollector.originalName, "meeting.json", "transcript.md", "transcript.json", "edited.md",
+    ]
+
+    /// Where "Save the recording as" writes: "<title>.<ext>" in the meeting's folder, or "<title> (saved).<ext>" when
+    /// that name is one of the meeting's own files (a meeting titled "Meeting" saved as M4A would otherwise be
+    /// meeting.m4a, its own audio).
+    static func destination(for m: Meeting, ext: String) -> URL {
+        var base = Output.sanitize(m.title)
+        if base.isEmpty || base.hasPrefix(".") { base = "Recording" }
+        var name = base + "." + ext
+        if reservedNames.contains(name.lowercased()) { name = base + " (saved)." + ext }
+        return m.folder.appendingPathComponent(name)
+    }
+
+    /// Writes `src` as `format` to `dst`, through a temporary file that replaces `dst` only when it's complete.
+    /// Refuses to write over `src` itself. Runs off the main thread.
     static func convert(_ src: URL, to format: AudioFormat, at dst: URL) async throws {
+        guard src.standardizedFileURL.path.lowercased() != dst.standardizedFileURL.path.lowercased() else {
+            throw MeetingEdit.Failure.failed("Can't save the recording over itself.")
+        }
         try await Task.detached(priority: .userInitiated) {
-            try? FileManager.default.removeItem(at: dst)
-            if format == .original {
-                try FileManager.default.copyItem(at: src, to: dst)
-                return
-            }
-            let input = try AVAudioFile(forReading: src)
-            var s = format.settings
-            s[AVSampleRateKey] = input.fileFormat.sampleRate
-            s[AVNumberOfChannelsKey] = input.fileFormat.channelCount
-            let output = try AVAudioFile(forWriting: dst, settings: s, commonFormat: .pcmFormatFloat32, interleaved: false)
-            guard let buf = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 32768) else { return }
-            while input.framePosition < input.length {
-                try input.read(into: buf)
-                if buf.frameLength == 0 { break }
-                try output.write(from: buf)
-            }
+            let fm = FileManager.default
+            let tmp = dst.deletingLastPathComponent().appendingPathComponent(".saving-\(UUID().uuidString).\(dst.pathExtension)")
+            defer { try? fm.removeItem(at: tmp) }
+            try write(src, as: format, to: tmp)
+            if fm.fileExists(atPath: dst.path) { _ = try fm.replaceItemAt(dst, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: dst) }
         }.value
     }
+
+    private static func write(_ src: URL, as format: AudioFormat, to dst: URL) throws {
+        if format == .original {
+            try FileManager.default.copyItem(at: src, to: dst)
+            return
+        }
+        let input = try AVAudioFile(forReading: src)
+        var s = format.settings
+        s[AVSampleRateKey] = input.fileFormat.sampleRate
+        s[AVNumberOfChannelsKey] = input.fileFormat.channelCount
+        let output = try AVAudioFile(forWriting: dst, settings: s, commonFormat: .pcmFormatFloat32, interleaved: false)
+        guard let buf = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 32768) else { return }
+        while input.framePosition < input.length {
+            try input.read(into: buf)
+            if buf.frameLength == 0 { break }
+            try output.write(from: buf)
+        }
+    }   // `output` is released here, which finishes the file before it's moved into place
 
     /// Saves a meeting's recording as `format` next to its other files; returns the file.
     @MainActor
     static func save(_ m: Meeting, as format: AudioFormat) async throws -> URL {
         let orig = original(of: m)
         if format == .original, orig == nil { throw Failure.noOriginal }
-        let dst = m.folder.appendingPathComponent(Output.sanitize(m.title) + "." + format.ext(original: orig))
+        let dst = destination(for: m, ext: format.ext(original: orig))
         try await convert(format == .original ? orig! : source(of: m), to: format, at: dst)
         return dst
     }

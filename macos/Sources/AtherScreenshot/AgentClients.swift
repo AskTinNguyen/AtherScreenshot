@@ -81,8 +81,8 @@ struct AgentClient: Identifiable {
             if let r = Self.tomlBlock(in: text) { text.removeSubrange(r) }
             if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
             text += Self.tomlEntry
-            try FileManager.default.createDirectory(at: configURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try text.write(to: configURL, atomically: true, encoding: .utf8)
+            try FileManager.default.createDirectory(at: writeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: writeURL, atomically: true, encoding: .utf8)
         }
     }
 
@@ -99,7 +99,7 @@ struct AgentClient: Identifiable {
             var text = (try? String(contentsOf: configURL, encoding: .utf8)) ?? ""
             guard let r = Self.tomlBlock(in: text) else { return }
             text.removeSubrange(r)
-            try text.write(to: configURL, atomically: true, encoding: .utf8)
+            try text.write(to: writeURL, atomically: true, encoding: .utf8)
         }
     }
 
@@ -124,9 +124,13 @@ struct AgentClient: Identifiable {
 
     private func writeJSON(_ root: [String: Any]) throws {
         let d = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .withoutEscapingSlashes])
-        try FileManager.default.createDirectory(at: configURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try d.write(to: configURL, options: .atomic)
+        try FileManager.default.createDirectory(at: writeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try d.write(to: writeURL, options: .atomic)
     }
+
+    /// The file to write: the config itself, or the file it links to (kept in a dotfiles folder, say). An atomic
+    /// write to the link would replace the link with a plain file and leave the real config unchanged.
+    var writeURL: URL { configURL.resolvingSymlinksInPath() }
 
     // MARK: TOML (only the one table this app owns)
 
@@ -139,7 +143,10 @@ struct AgentClient: Identifiable {
 
     /// The range of our table (with its comment line and sub-tables) up to the next unrelated table.
     static func tomlBlock(in text: String) -> Range<String.Index>? {
-        guard let h = text.range(of: tomlHeader) else { return nil }
+        // The header as this app writes it, or as a person may have written it by hand ("…" or '…' quoted keys).
+        let spellings = [tomlHeader, "[mcp_servers.\"\(serverName)\"]", "[mcp_servers.'\(serverName)']"]
+        guard let (h, spelling) = spellings.lazy.compactMap({ sp in text.range(of: sp).map { ($0, sp) } }).first else { return nil }
+        let subPrefix = String(spelling.dropLast()) + "."   // its sub-tables, e.g. [mcp_servers.ather-screenshot.env]
         var start = text[..<h.lowerBound].lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
         // Take our comment line (and the blank line before it) with it.
         let before = text[..<start]
@@ -153,7 +160,7 @@ struct AgentClient: Identifiable {
         var i = h.upperBound
         while let nl = text[i...].firstIndex(of: "\n") {
             let lineStart = text.index(after: nl)
-            if lineStart < text.endIndex, text[lineStart] == "[", !text[lineStart...].hasPrefix("[mcp_servers.\(serverName).") { end = lineStart; break }
+            if lineStart < text.endIndex, text[lineStart] == "[", !text[lineStart...].hasPrefix(subPrefix) { end = lineStart; break }
             i = lineStart
             if i >= text.endIndex { break }
         }

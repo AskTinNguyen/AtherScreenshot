@@ -1,5 +1,10 @@
 # Handoff: Boya Notra Neo recorder on Windows
 
+> **Updated 2026-12-05:** this is now milestone 9 of [HANDOFF-windows-audio-parity.md](HANDOFF-windows-audio-parity.md),
+> which brings Meetings, the audio gallery and the palette tabs to Windows first. Work on that document's branch
+> (`intent/audio-parity-windows`) and in its `docs/intent/audio-parity-windows/` records. Where the two disagree, the
+> umbrella document wins.
+
 You're bringing the **Boya Notra Neo voice recorder** feature to the **Windows** build of Ather Screenshot. That build is C++20 with Win32, GDI+, WIC, Media Foundation and WinRT. Its code is in `src/`, and it's built with `build.bat` and tested with `test.bat`.
 
 The Mac app already has this feature. It's on branch `feature/boya-neo-recorder` and has been tested end to end with a real device. Your job is the same behavior, written the Windows way. Don't port the Swift line by line.
@@ -17,12 +22,12 @@ The Mac app already has this feature. It's on branch `feature/boya-neo-recorder`
   - Keep `build.bat` free of warnings.
   - Don't change the version (`src/version.h`), and don't publish, tag or release anything.
   - Never commit the owner's recordings.
-- **CI:** the Windows build and test gate runs on pushes to `intent/**` branches (`.github/workflows/check.yml`). Work on `intent/neo-recorder-windows`, and record your decisions in `docs/intent/neo-recorder-windows/` the same way `docs/intent/meeting-recorder/` does.
+- **CI:** the Windows build and test gate runs on pushes to `intent/**` branches (`.github/workflows/check.yml`). Work on `intent/audio-parity-windows` and record decisions in `docs/intent/audio-parity-windows/` (see the umbrella handoff).
 - **Product philosophy:** hide controls until they're needed and give one good default instead of a set of options. When unsure, pick the quieter option.
 
-## The big dependency: Windows has no Meetings yet
+## Meetings come first now
 
-On the Mac, each recording becomes a **meeting**, which then gets transcribed, edited and exported. Windows doesn't have Meetings yet; that's deferred in `docs/intent/meeting-recorder/DECISIONS.md` D1. So this work comes in two phases:
+On the Mac, each recording becomes a **meeting**, which then gets transcribed, edited and exported. Windows Meetings is now milestones 2–5 of the umbrella handoff, built before this. So do phase A and phase B below **together**: each collected recording becomes a meeting with a transcript, and the sidebar card goes in the Meetings window. The phases are kept below only to show what depends on what:
 
 - **Phase A (do this):** the recorder works on its own. It does setup, collects recordings, keeps the original, converts to M4A/WAV, offers Connect for AI apps, and provides agent tools. Store each recording in the **same folder layout a meeting uses** (below). When Windows Meetings arrives later, it then picks the recordings up without a migration.
 - **Phase B (later, together with Windows Meetings):** turn each recording into a meeting with a transcript, and add the Meetings sidebar card.
@@ -33,7 +38,8 @@ Folder layout per recording, matching the Mac's `MeetingImport`:
 <captures folder>\Meetings\<yyyy-MM-dd HH-mm> Boya Neo <yyyy-MM-dd HH.mm>\
     recorder.ogg      the exact bytes from the device (Ogg Opus, 48 kHz mono, about 16 kbps)
     meeting.m4a       decoded copy, AAC (optional in phase A if Opus decoding isn't available, see below)
-    meeting.json      { "id", "title", "created", "duration", "source": "boya-neo", "deviceSerial" } (subset of the Mac schema; see Meeting.swift)
+    meeting.json      the full Mac schema (see the umbrella handoff's "Meeting data contract"). There is no "source" key:
+                      a meeting counts as from the voice recorder when its folder holds recorder.ogg.
 ```
 
 ## Milestones (in this order)
@@ -296,5 +302,11 @@ Rules (each is covered by a Mac test; mirror them):
 
 ## 7. Known Mac follow-ups to stay aware of
 
-- **Audio enhancement on the Mac:** the owner may add a "Clean up the sound" step for Neo recordings: voice isolation, EQ, compression and loudness. If it lands, Windows needs its own version later. Windows has no built-in offline voice isolation API, so that's a separate decision, out of scope here.
+- **Clean up the sound landed on the Mac** (`SoundCleanup.swift`) and runs automatically on new Neo recordings. Windows gets it in milestone 8 of the umbrella handoff, without voice isolation (Windows has no offline API for it).
+- **Mac recorder behaviour learned since this was written** (all in `BoyaNeo.swift`; mirror it):
+  - **Don't pull files while the Neo records.** A file request while the device is recording cancels the recording. Read status attribute `0x16` on channel `0x21` (2 = recording, 0 = idle) and only poll for files when it's idle.
+  - **The device puts its mic gain back to 24 dB on its own.** Re-check the gain about every 30 s and write it again only while idle.
+  - **Queued commands time out.** "Start recording" gives up after 20 s and "stop" after 60 s, each with a message, if the recorder never connects.
+  - **Stale replies:** clear old frames for a channel before reading an attribute. Never read channel `0x1E`.
+  - **Collecting doesn't get a pinned palette row.** With auto-collect on it runs all the time (see the umbrella handoff, palette tabs).
 - **Mac crash fix:** a crash when opening a short meeting while a longer one was on screen was fixed in `WordChip` (`MeetingsWindow.swift`). Keep it in mind when you build Windows Meetings, because the same mistake (a view reading a shared array by a stale index) is easy to make in Win32 list drawing too.

@@ -41,13 +41,26 @@ enum MeetingTools {
             tool("add_meeting_marker", "Mark a moment in the meeting", "Marks a moment of the running meeting recording (e.g. \"pricing decision\"). Markers are saved with the meeting.",
                  schema(["label": ["type": "string"], "seconds": ["type": "number", "minimum": 0, "description": "Recording time. Default: now."]], required: ["label"])) { a in try mark(a) },
             tool("list_meetings", "List meetings",
-                 "Meetings and opened audio files, newest first, with id, title, date, length, edited length, transcript state and whether there's a summary. query searches titles, notes and transcripts.",
-                 schema(["query": ["type": "string"], "limit": ["type": "integer", "minimum": 1, "maximum": 200, "description": "Default 20."]]), readOnly: true) { a in list(a) },
+                 "The audio gallery: meetings, opened audio files and voice-recorder recordings, with id, title, date, length, edited length, transcript state, whether there's a summary, tags, stars (0–5) and source. query searches titles, tags, notes and transcripts; tags, min_stars, source and since filter; sort orders (default newest).",
+                 schema(["query": ["type": "string"], "limit": ["type": "integer", "minimum": 1, "maximum": 200, "description": "Default 20."],
+                         "tags": ["type": "array", "items": ["type": "string"], "description": "Only recordings with all of these tags."],
+                         "min_stars": ["type": "integer", "minimum": 0, "maximum": 5, "description": "1 = starred."],
+                         "source": ["type": "string", "enum": AudioSource.allCases.map(\.rawValue), "description": "meeting: recorded on this Mac, recorder: from the voice recorder, imported: an opened file."],
+                         "since": ["type": "string", "enum": AudioPeriod.allCases.map(\.rawValue)],
+                         "sort": ["type": "string", "enum": AudioSort.allCases.map(\.rawValue)]]), readOnly: true) { a in list(a) },
             tool("get_meeting", "Read a meeting",
                  "A meeting's transcript (speaker, start/end seconds, text, and the text left after cuts), markers, notes, summary, outputs and file paths. Waits for a transcript still being made (up to wait_seconds). words: true adds every word's time (for precise cuts with edit_meeting).",
                  schema(["id": meetingID, "words": ["type": "boolean", "description": "Include word times. Default false."],
                          "wait_seconds": ["type": "number", "minimum": 0, "maximum": 600, "description": "How long to wait for the transcript. Default 120."]]),
                  readOnly: true, timeout: 620) { a in try await get(a) },
+            tool("organize_meeting", "Label, star or rename recordings",
+                 "Organizes recordings in the audio gallery like a person does in the Meetings window: rename (title; also renames its folder), stars (0–5, 0 clears), add_tags / remove_tags. ids takes several recordings at once (title then works as a batch template: {n} number, {name} current title, {date}, {length}). rename_tag / delete_tag change a tag on every recording. Returns the recordings as list_meetings does.",
+                 schema(["id": ["type": "string", "description": "The recording's id from list_meetings (or its exact title)."],
+                         "ids": ["type": "array", "items": ["type": "string"], "description": "Several recordings instead of id."],
+                         "title": ["type": "string"], "stars": ["type": "integer", "minimum": 0, "maximum": 5],
+                         "add_tags": ["type": "array", "items": ["type": "string"]], "remove_tags": ["type": "array", "items": ["type": "string"]],
+                         "rename_tag": ["type": "object", "properties": ["from": ["type": "string"], "to": ["type": "string"]], "required": ["from", "to"]],
+                         "delete_tag": ["type": "string"]])) { a in try organize(a) },
             tool("edit_meeting", "Clean up and cut a meeting",
                  "Edits a meeting by cutting audio (the files are never changed; playback and exports skip cuts). remove_fillers cuts um/uh/er…, remove_repeats cuts stammered repeats (\"the the\"), shorten_pauses turns silences over min_pause seconds into 0.4 s. cut / restore take time spans; cut_lines takes line ids from get_meeting. Returns the edited length.",
                  schema(["id": meetingID, "remove_fillers": boolean, "remove_repeats": boolean, "shorten_pauses": boolean,
@@ -61,7 +74,7 @@ enum MeetingTools {
                          "edited": ["type": "boolean", "description": "Transcripts without the cut words. Default true."]]), timeout: 600) { a in try await export(a) },
             tool("transcribe_meeting", "Transcribe a meeting again",
                  "Transcribes a meeting again on this Mac (e.g. in another language), then summarizes it if the app's setting says so. Returns at once; get_meeting waits for the result.",
-                 schema(["id": meetingID, "language": ["type": "string", "description": "A locale like en-US or vi-VN. Default: the app's setting."]])) { a in try transcribe(a) },
+                 schema(["id": meetingID, "language": ["type": "string", "description": "A locale like en-US or vi-VN, for this meeting only. Default: the app's setting."]])) { a in try transcribe(a) },
             tool("import_audio", "Open an audio file to edit",
                  "Copies an audio file's sound (or a video's) into Meetings as a new meeting and transcribes it, so it can be read, cleaned up and exported like a recording. Returns its id.",
                  schema(["path": ["type": "string"], "title": ["type": "string"]], required: ["path"]), timeout: 300) { a in try await importAudio(a) },
@@ -113,7 +126,12 @@ enum MeetingTools {
         guard c.hasDevice else { return recorderStatus() }
         switch MCP.str(a["action"]) {
         case "start":
+            guard c.recordingSince == nil else { return ["recording": true, "note": "Already recording on the recorder."] }
             c.startRecording()
+            for _ in 0..<40 where c.recordingSince == nil { try await Task.sleep(for: .milliseconds(500)) }  // up to 20 s to connect and start
+            guard c.recordingSince != nil else {
+                throw MCP.failed("The recorder didn't start recording: it isn't connected (off, out of range, or the Boya app has it). recorder_status shows its state.")
+            }
             return ["recording": true, "note": "Recording on the recorder. Call record_on_recorder with action stop to end it."]
         case "stop":
             guard c.recordingSince != nil else { throw MCP.failed("No recording was started from this Mac.") }
@@ -189,6 +207,9 @@ enum MeetingTools {
         ]
         if m.imported { j["imported"] = true }
         if let e = m.transcriptError { j["transcript_error"] = e }
+        j["tags"] = m.tags
+        j["stars"] = m.rating
+        j["source"] = m.source.rawValue
         return j
     }
 
@@ -238,10 +259,47 @@ enum MeetingTools {
     static func list(_ a: JSON) -> JSON {
         MeetingStore.shared.loadIfNeeded()
         let limit = max(1, min(200, MCP.int(a["limit"]) ?? 20))
-        let all = MeetingStore.shared.search(MCP.str(a["query"]) ?? "")
+        var f = AudioFilter()
+        f.text = MCP.str(a["query"]) ?? ""
+        f.tags = MCP.strings(a["tags"])
+        f.minRating = max(0, min(5, MCP.int(a["min_stars"]) ?? 0))
+        if let s = MCP.str(a["source"]).flatMap(AudioSource.init) { f.sources = [s] }
+        if let p = MCP.str(a["since"]).flatMap(AudioPeriod.init) { f.period = p }
+        let all = AudioLibrary.apply(MeetingStore.shared.meetings, f, MCP.str(a["sort"]).flatMap(AudioSort.init) ?? .newest)
         var j: JSON = ["meetings": all.prefix(limit).map(brief), "total": all.count]
         if let r = MeetingRecorder.current { j["recording_now"] = ["id": r.meeting.id.uuidString, "seconds": Int(r.elapsed), "paused": r.isPaused] as JSON }
         return j
+    }
+
+    @MainActor
+    static func organize(_ a: JSON) throws -> JSON {
+        let store = MeetingStore.shared
+        store.loadIfNeeded()
+        if let r = a["rename_tag"] as? JSON, let from = MCP.str(r["from"]), let to = MCP.str(r["to"]) { store.renameTag(from, to: to) }
+        if let t = MCP.str(a["delete_tag"]) { store.deleteTag(t) }
+        // Changes land only on recordings named exactly (an id, or a title only one recording has): never "the latest"
+        // or the first partial match, since a rename also moves the folder.
+        func exact(_ key: String) throws -> UUID {
+            let k = key.trimmingCharacters(in: .whitespaces)
+            if let u = UUID(uuidString: k), store.meeting(u) != nil { return u }
+            let same = store.meetings.filter { $0.title.caseInsensitiveCompare(k) == .orderedSame }
+            guard same.count == 1 else {
+                throw MCP.failed(same.isEmpty ? "No recording has the id or title “\(k)”. Use the ids from list_meetings." : "\(same.count) recordings are titled “\(k)”: use their ids from list_meetings.")
+            }
+            return same[0].id
+        }
+        var keys = MCP.strings(a["ids"])
+        if keys.isEmpty, let one = MCP.str(a["id"]) { keys = [one] }
+        let changes = a["title"] != nil || a["stars"] != nil || a["add_tags"] != nil || a["remove_tags"] != nil
+        if changes, keys.isEmpty { throw MCP.failed("Say which recordings: id or ids (from list_meetings).") }
+        let ids = try keys.map(exact)
+        if let t = MCP.str(a["title"]) {
+            if ids.count == 1 { store.rename(ids[0], to: t) } else { store.batchRename(ids, template: t) }
+        }
+        if let r = MCP.int(a["stars"]) { store.setRating(r, for: ids) }
+        store.addTags(MCP.strings(a["add_tags"]), to: ids)
+        for t in MCP.strings(a["remove_tags"]) { store.removeTag(t, from: ids) }
+        return ["meetings": ids.compactMap(store.meeting).map(brief), "tags": store.allTags.map { ["tag": $0.tag, "count": $0.count] as JSON }]
     }
 
     @MainActor
@@ -324,8 +382,8 @@ enum MeetingTools {
     @MainActor
     static func transcribe(_ a: JSON) throws -> JSON {
         let m = try find(a)
-        if let lang = MCP.str(a["language"]), !lang.isEmpty { Settings.shared.set("MeetingLanguage", lang) }
-        MeetingPipeline.shared.process(m.id)
+        let lang = MCP.str(a["language"]).flatMap { $0.isEmpty ? nil : $0 }   // for this meeting only; the app's setting stays
+        MeetingPipeline.shared.process(m.id, language: lang)
         return ["id": m.id.uuidString, "transcript": "running"]
     }
 

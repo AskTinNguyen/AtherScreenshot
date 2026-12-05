@@ -95,12 +95,16 @@ struct Meeting: Codable, Identifiable, Hashable {
     var imported = false                // opened from an audio file rather than recorded
     var cleanSound = false              // play and export clean.m4a ("Clean up the sound"); the original stays
     var cleanVersion = 0                // which version of the clean-up made clean.m4a (SoundCleanup.version)
+    var tags: [String] = []             // labels, as in the capture gallery (see AudioLibrary)
+    var rating = 0                      // 0–5 stars; 1 or more counts as starred
+
+    var fromRecorder = false                // not saved: collected from a voice recorder (recorder.ogg next to it)
 
     var folder = URL(fileURLWithPath: "/")  // not saved: where meeting.json was found
 
     enum CodingKeys: String, CodingKey {
         case format, id, title, created, duration, app, hasOthers, hasYou, micName, markers, lines, notes, summary, transcript,
-             transcriptError, transcriptEngine, language, summaryError, cuts, names, outputs, imported, cleanSound, cleanVersion
+             transcriptError, transcriptEngine, language, summaryError, cuts, names, outputs, imported, cleanSound, cleanVersion, tags, rating
     }
 
     init() {}
@@ -116,6 +120,7 @@ struct Meeting: Codable, Identifiable, Hashable {
         cuts = c.value(.cuts, []); names = c.value(.names, [:]); outputs = c.value(.outputs, []); imported = c.value(.imported, false)
         cleanSound = c.value(.cleanSound, false)
         cleanVersion = c.value(.cleanVersion, cleanSound ? 1 : 0)
+        tags = c.value(.tags, []); rating = min(5, max(0, c.value(.rating, 0)))
     }
 
     func name(_ s: Speaker) -> String {
@@ -154,7 +159,7 @@ struct Meeting: Codable, Identifiable, Hashable {
 
     // Plain text for search: title, notes, markers, transcript, summary.
     var searchText: String {
-        var s = [title, notes, app] + markers.map(\.label) + lines.map(\.text)
+        var s = [title, notes, app] + tags + markers.map(\.label) + lines.map(\.text)
         if let m = summary { s += [m.overview] + m.keyPoints + m.decisions + m.actionItems }
         return s.joined(separator: "\n").lowercased()
     }
@@ -370,6 +375,7 @@ final class MeetingStore: ObservableObject {
         let u = dir.appendingPathComponent("meeting.json")
         guard let d = try? Data(contentsOf: u), var m = try? decoder.decode(Meeting.self, from: d) else { return nil }
         m.folder = dir
+        m.fromRecorder = FileManager.default.fileExists(atPath: dir.appendingPathComponent(NeoCollector.originalName).path)
         return m
     }
 
@@ -437,14 +443,29 @@ final class MeetingStore: ObservableObject {
         return u
     }
 
-    // Renaming also renames the folder (unless that fails, e.g. a file in it is open elsewhere).
+    // Renaming also renames the folder (unless that fails, e.g. a file in it is open elsewhere), except while a job
+    // is writing into it (clean-up, mixing, transcribing): moving it then would lose the job's result, so only the
+    // title changes.
     func rename(_ id: UUID, to title: String) {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, var m = meeting(id), m.title != t else { return }
         m.title = t
-        let dst = uniqueFolder(folderName(created: m.created, title: t))
-        if (try? FileManager.default.moveItem(at: m.folder, to: dst)) != nil { m.folder = dst }
+        if !busy.contains(id), !MeetingStore.folderInUse(id) {
+            let dst = uniqueFolder(folderName(created: m.created, title: t))
+            if (try? FileManager.default.moveItem(at: m.folder, to: dst)) != nil { m.folder = dst }
+        }
         save(m)
+    }
+
+    // Meetings whose folder a background job (mixing the tracks) is writing into, from any thread.
+    private static let inUseLock = NSLock()
+    private static var inUse: [UUID: Int] = [:]
+    static func folderInUse(_ id: UUID) -> Bool { inUseLock.withLock { inUse[id, default: 0] > 0 } }
+    static func useFolder(_ id: UUID, _ on: Bool) {
+        inUseLock.withLock {
+            inUse[id, default: 0] += on ? 1 : -1
+            if inUse[id, default: 0] <= 0 { inUse[id] = nil }
+        }
     }
 
     // To the Trash, so it can be put back.

@@ -53,6 +53,7 @@ final class RecorderSetupModel: ObservableObject {
         guard let id = chosen, let l = link else { return }
         work?.cancel()
         step = .connecting
+        let wasCollecting = NeoCollector.shared.hasDevice && Settings.shared.bool("RecorderAutoCollect")
         NeoCollector.shared.stop(toast: false)  // one connection to a recorder at a time
         work = Task {
             do {
@@ -66,6 +67,7 @@ final class RecorderSetupModel: ObservableObject {
                 takeID = await NeoCollector.shared.waitForTake(after: started, timeout: 600)
                 if takeID != nil { step = .done }
             } catch {
+                if wasCollecting { NeoCollector.shared.start(quiet: true) }  // the recorder set up before goes on as it was
                 step = .problem(title: "Couldn't connect to it",
                                 detail: "Close the Boya app on your phone (or turn the phone's Bluetooth off): the Neo talks to one device at a time. Then try again.", privacy: false)
             }

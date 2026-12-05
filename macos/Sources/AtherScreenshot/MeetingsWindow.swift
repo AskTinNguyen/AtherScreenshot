@@ -22,7 +22,23 @@ final class MeetingsModel: ObservableObject {
     enum Tab: String, CaseIterable { case transcript = "Transcript", summary = "Summary & outputs", notes = "Notes" }
 
     let store: MeetingStore
-    @Published var query = ""
+    // The audio gallery (see AudioLibrary): what's listed, in what order, and which are selected for batch actions.
+    @Published var filter = AudioFilter() { didSet { if oldValue != filter { updateList() } } }
+    @Published var sort = AudioSort(rawValue: UserDefaults.standard.string(forKey: "AudioGallerySort") ?? "") ?? .newest {
+        didSet { UserDefaults.standard.set(sort.rawValue, forKey: "AudioGallerySort"); updateList() }
+    }
+    /// What's listed: worked out when the meetings, the filter or the sort change, not on every redraw (the player
+    /// redraws the window 30 times a second, and a search reads every transcript).
+    @Published private(set) var list: [Meeting] = []
+    private func updateList(_ meetings: [Meeting]? = nil) { list = AudioLibrary.apply(meetings ?? store.meetings, filter, sort) }
+    @Published var picked: Set<UUID> = []                 // recordings selected in the list or gallery
+    @Published var showGallery = UserDefaults.standard.bool(forKey: "AudioGalleryOpen") {
+        didSet { UserDefaults.standard.set(showGallery, forKey: "AudioGalleryOpen") }
+    }
+    var query: String {
+        get { filter.text }
+        set { filter.text = newValue }
+    }
     @Published var selectedID: UUID? { didSet { if oldValue != selectedID { load() } } }
     @Published private(set) var meeting: Meeting?
     @Published private(set) var words: [Word] = []
@@ -53,6 +69,8 @@ final class MeetingsModel: ObservableObject {
     init(store: MeetingStore = .shared) {
         self.store = store
         store.loadIfNeeded()
+        list = AudioLibrary.apply(store.meetings, filter, sort)
+        store.$meetings.sink { [weak self] ms in self?.updateList(ms) }.store(in: &subs)  // sent before the change lands: use the new value
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in self?.tick(t) }
         NotificationCenter.default.publisher(for: MeetingStore.changed, object: store).receive(on: RunLoop.main).sink { [weak self] n in
             guard let self, let id = n.userInfo?["id"] as? UUID, id == self.selectedID else { return }
@@ -68,7 +86,95 @@ final class MeetingsModel: ObservableObject {
 
     deinit { observer.map(player.removeTimeObserver) }
 
-    var list: [Meeting] { store.search(query) }
+
+    // MARK: audio gallery: selecting, labelling, starring, renaming
+
+    /// What batch actions apply to: the picked, or else the open meeting.
+    var targets: [UUID] {
+        let shown = list.map(\.id).filter(picked.contains)
+        if !shown.isEmpty { return shown }
+        return selectedID.map { [$0] } ?? []
+    }
+
+    /// A click in the list or the gallery: plain selects (and opens), ⌘ adds or removes, ⇧ selects the run from the
+    /// open one.
+    func pick(_ id: UUID, command: Bool = false, shift: Bool = false) {
+        if command {
+            if picked.contains(id) { picked.remove(id) } else { picked.insert(id); selectedID = id }
+            if picked.isEmpty, let s = selectedID { picked = [s] }
+        } else if shift, let from = selectedID, let a = list.firstIndex(where: { $0.id == from }), let b = list.firstIndex(where: { $0.id == id }) {
+            picked = Set(list[min(a, b)...max(a, b)].map(\.id))
+        } else {
+            picked = [id]
+            selectedID = id
+        }
+    }
+
+    func open(_ id: UUID) {
+        picked = [id]
+        selectedID = id
+        showGallery = false
+    }
+
+    func rate(_ r: Int) { store.setRating(r, for: targets) }
+    func toggleStar() { store.toggleStar(targets) }
+    func addTags(_ tags: [String]) { store.addTags(tags, to: targets) }
+    func removeTag(_ t: String) { store.removeTag(t, from: targets) }
+
+    /// Tags on any of the targets, for "Remove tag".
+    var targetTags: [String] {
+        let ms = targets.compactMap(store.meeting)
+        return AudioLibrary.cleanTags(ms.flatMap(\.tags))
+    }
+
+    // The capture gallery's "T": pick existing tags or type new ones (comma-separated).
+    func tagPicker() {
+        let ids = targets
+        guard !ids.isEmpty else { return }
+        let ms = ids.compactMap(store.meeting)
+        let items = store.allTags.map { t, n -> PaletteItem in
+            let all = ms.allSatisfy { $0.tags.contains { $0.lowercased() == t.lowercased() } }
+            return PaletteItem(id: "audiotag." + t, title: t, keywords: "tag label", icon: all ? "checkmark.circle.fill" : "tag", hint: "\(n)") { [weak self] in
+                if all { self?.store.removeTag(t, from: ids) } else { self?.store.addTags([t], to: ids) }
+            }
+        }
+        let what = ms.count == 1 ? "“\(ms[0].title)”" : "\(ms.count) recordings"
+        Palette.shared.show(items, placeholder: "Add a tag to \(what) (comma-separated to add several)…", mruKey: "AudioTagPaletteMRU",
+                            create: ("Add tag", { [weak self] text in self?.store.addTags(AudioLibrary.parseTags(text), to: ids) }))
+    }
+
+    func renameTargets() {
+        let ids = targets
+        if ids.count == 1, let one = store.meeting(ids[0]) {
+            Palette.shared.prompt("Rename  ·  ↩ renames, ⎋ keeps the current name", initial: one.title) { [weak self] t in self?.store.rename(one.id, to: t) }
+        } else if ids.count > 1 {
+            Palette.shared.prompt("Rename \(ids.count) recordings  ·  {n} number · {name} current title · {date} · {length}", initial: "{name}") { [weak self] tmpl in
+                guard let self, !tmpl.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                let n = self.store.batchRename(ids, template: tmpl)
+                Toast.shared.show("Renamed \(n) of \(ids.count)")
+            }
+        }
+    }
+
+    func revealTargets() {
+        let urls = targets.compactMap(store.meeting).map { FileManager.default.fileExists(atPath: $0.audioURL.path) ? $0.audioURL : $0.folder }
+        if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+    }
+
+    func deleteTargets() {
+        let ids = targets
+        guard ids.count > 1 else { return ids.first.map { delete($0) } ?? () }
+        let a = NSAlert()
+        a.messageText = "Move \(ids.count) recordings to the Trash?"
+        a.informativeText = "Their audio, transcripts and notes go to the Trash, where you can put them back."
+        a.addButton(withTitle: "Move to Trash")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        if let s = selectedID, ids.contains(s) { player.replaceCurrentItem(with: nil) }
+        ids.forEach(store.delete)
+        picked = []
+        if selectedID.map({ store.meeting($0) == nil }) ?? true { selectedID = list.first?.id }
+    }
 
     // MARK: loading
 
@@ -310,7 +416,9 @@ final class MeetingsModel: ObservableObject {
         store.update(id) { $0.names[s.rawValue] = name.trimmingCharacters(in: .whitespaces) }
     }
 
-    func transcribeAgain() { if let id = selectedID { MeetingPipeline.shared.process(id, summarize: Settings.shared.bool("MeetingSummarize")) } }
+    func transcribeAgain(language: String? = nil) {
+        if let id = selectedID { MeetingPipeline.shared.process(id, summarize: Settings.shared.bool("MeetingSummarize"), language: language) }
+    }
 
     func summarize() {
         guard let id = selectedID else { return }
@@ -386,17 +494,18 @@ final class MeetingsModel: ObservableObject {
 
     func reveal() { if let m = meeting { Output.reveal(FileManager.default.fileExists(atPath: m.audioURL.path) ? m.audioURL : m.folder) } }
 
-    func delete() {
-        guard let m = meeting else { return }
+    func delete(_ id: UUID? = nil) {
+        guard let m = id.flatMap(store.meeting) ?? meeting else { return }
         let a = NSAlert()
         a.messageText = "Move “\(m.title)” to the Trash?"
         a.informativeText = "Its audio, transcript and notes go to the Trash, where you can put them back."
         a.addButton(withTitle: "Move to Trash")
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
-        player.replaceCurrentItem(with: nil)
+        if m.id == selectedID { player.replaceCurrentItem(with: nil) }
         store.delete(m.id)
-        selectedID = store.meetings.first?.id
+        picked.remove(m.id)
+        if m.id == selectedID || selectedID.map({ store.meeting($0) == nil }) ?? true { selectedID = list.first?.id }
     }
 
     func importFiles(_ urls: [URL]) {
@@ -518,7 +627,8 @@ struct MeetingsView: View {
             MeetingsSidebar(m: m, store: store).frame(width: 290)
             Rectangle().fill(col(Theme.border)).frame(width: 1)
             Group {
-                if let meeting = m.meeting { MeetingDetail(m: m, meeting: meeting, busy: store.busy.contains(meeting.id)) }
+                if m.showGallery { AudioGalleryView(m: m, store: store) }
+                else if let meeting = m.meeting { MeetingDetail(m: m, meeting: meeting, busy: store.busy.contains(meeting.id)) }
                 else { MeetingsEmpty(hasAny: !store.meetings.isEmpty) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -544,22 +654,28 @@ struct MeetingsSidebar: View {
     var body: some View {
         VStack(spacing: 0) {
             recordButton.padding(12)
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundColor(col(Theme.muted))
-                TextField("Search meetings and transcripts", text: $m.query).textFieldStyle(.plain)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(col(Theme.raised)))
-            .padding(.horizontal, 12).padding(.bottom, 8)
+            AudioFilterBar(m: m).padding(.horizontal, 12).padding(.bottom, 6)
+            galleryButton.padding(.horizontal, 12).padding(.bottom, 6)
             ScrollView {
+                let list = m.list
                 LazyVStack(spacing: 2) {
-                    ForEach(m.list) { meeting in
-                        MeetingRow(meeting: meeting, selected: meeting.id == m.selectedID, busy: store.busy.contains(meeting.id))
+                    ForEach(list) { meeting in
+                        MeetingRow(meeting: meeting, selected: meeting.id == m.selectedID && !m.showGallery,
+                                   inSelection: m.picked.count > 1 && m.picked.contains(meeting.id), busy: store.busy.contains(meeting.id))
                             .contentShape(Rectangle())
-                            .onTapGesture { m.selectedID = meeting.id }
+                            .onTapGesture {
+                                let f = NSEvent.modifierFlags
+                                m.pick(meeting.id, command: f.contains(.command), shift: f.contains(.shift))
+                                if !f.contains(.command) && !f.contains(.shift) { m.showGallery = false }
+                            }
+                            .contextMenu { AudioMenu(m: m, meeting: meeting) }
                     }
-                    if m.list.isEmpty && !m.query.isEmpty {
-                        Text("No meeting matches “\(m.query)”.").font(.system(size: 12)).foregroundColor(col(Theme.muted)).padding(.top, 20)
+                    if list.isEmpty && !m.filter.isEmpty {
+                        VStack(spacing: 6) {
+                            Text(m.query.isEmpty ? "Nothing matches these filters." : "Nothing matches “\(m.query)”.")
+                            Button("Clear search and filters") { m.filter = AudioFilter() }.buttonStyle(.link)
+                        }
+                        .font(.system(size: 12)).foregroundColor(col(Theme.muted)).padding(.top, 20)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -574,6 +690,22 @@ struct MeetingsSidebar: View {
         }
         .background(col(Theme.surface))
         .onReceive(timer) { tick = $0 }
+    }
+
+    private var galleryButton: some View {
+        Button { m.showGallery.toggle() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "square.grid.2x2")
+                Text("Audio gallery")
+                Spacer()
+                Text("\(m.list.count)").monospacedDigit().foregroundColor(col(Theme.muted))
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .foregroundColor(m.showGallery ? col(Theme.accent) : col(Theme.textDim))
+            .background(RoundedRectangle(cornerRadius: 8).fill(m.showGallery ? col(Theme.selected) : .clear))
+        }
+        .buttonStyle(.plain).help("Every recording as cards: label, star, rename, filter and sort")
     }
 
     @ViewBuilder private var recordButton: some View {
@@ -600,11 +732,17 @@ struct MeetingsSidebar: View {
 struct MeetingRow: View {
     let meeting: Meeting
     let selected: Bool
+    var inSelection = false
     let busy: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(meeting.title).font(.system(size: 13, weight: .semibold)).foregroundColor(col(Theme.text)).lineLimit(1)
+            HStack(spacing: 5) {
+                if meeting.fromRecorder { Image(systemName: "record.circle").font(.system(size: 10)).foregroundColor(col(Theme.muted)).help("From the voice recorder") }
+                Text(meeting.title).font(.system(size: 13, weight: .semibold)).foregroundColor(col(Theme.text)).lineLimit(1)
+                Spacer(minLength: 4)
+                if meeting.rating > 0 { StarRating(rating: meeting.rating, size: 8.5) }
+            }
             HStack(spacing: 6) {
                 Text(MeetingFormat.dateTime.string(from: meeting.created))
                 Text("·")
@@ -616,9 +754,15 @@ struct MeetingRow: View {
                 if meeting.summary != nil { Image(systemName: "sparkles").foregroundColor(col(Theme.accent)) }
             }
             .font(.system(size: 11)).foregroundColor(col(Theme.muted))
+            if !meeting.tags.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(meeting.tags.prefix(3), id: \.self) { TagChip(tag: $0) }
+                    if meeting.tags.count > 3 { Text("+\(meeting.tags.count - 3)").font(.system(size: 10)).foregroundColor(col(Theme.muted)) }
+                }
+            }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? col(Theme.selected) : .clear))
+        .background(RoundedRectangle(cornerRadius: 8).fill(selected || inSelection ? col(Theme.selected) : .clear))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? col(Theme.accent).opacity(0.5) : .clear, lineWidth: 1))
     }
 }
@@ -720,6 +864,7 @@ struct MeetingDetail: View {
                     if !meeting.markers.isEmpty { dot; Label("\(meeting.markers.count)", systemImage: "flag.fill").foregroundColor(col(Theme.accent)) }
                 }
                 .font(.system(size: 12)).foregroundColor(col(Theme.muted))
+                AudioLabelsRow(m: m, meeting: meeting).padding(.top, 3)
             }
             Spacer(minLength: 16)
             HStack(spacing: 8) {
@@ -729,6 +874,11 @@ struct MeetingDetail: View {
                     Button("Copy transcript (Markdown)") { m.copyTranscript(edited: !meeting.cuts.isEmpty) }
                     Divider()
                     Button("Transcribe again") { m.transcribeAgain() }.disabled(busy)
+                    Menu("Transcribe again in") {
+                        ForEach(MeetingSettings.languages.filter { !$0.0.isEmpty }, id: \.0) { code, name in
+                            Button(name) { m.transcribeAgain(language: code) }
+                        }
+                    }.disabled(busy)
                     Menu("Speaker names") {
                         ForEach(meeting.tracks, id: \.self) { s in
                             Button("Rename “\(meeting.name(s))”…") { renameSpeaker(s) }

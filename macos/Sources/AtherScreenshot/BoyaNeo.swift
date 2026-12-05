@@ -340,6 +340,7 @@ final class NeoLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     /// `00 00 00` on a channel; the reply is `00 <value> <crc16>`.
     func readAttr(_ channel: UInt16) async -> [UInt8]? {
+        inbox.removeAll { $0.channel == channel && $0.flags == NeoWire.flagData }  // a late reply to an earlier read isn't this answer
         try? await command(NeoWire.flagStatus, channel, [0, 0, 0])
         guard let f = await next(timeout: 3, { $0.channel == channel && $0.flags == NeoWire.flagData }) else { return nil }
         var body = f.payload.count >= 2 ? Array(f.payload.dropLast(2)) : []
@@ -353,6 +354,7 @@ final class NeoLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     func readStatus() async -> [UInt8: [UInt8]] {
         var out = NeoWire.parseTLV(await readAttr(NeoWire.chStatus) ?? [])
         if out[NeoWire.attrMicGain] == nil {
+            inbox.removeAll { $0.channel == NeoWire.chInfo }
             try? await command(NeoWire.flagStatus, NeoWire.chInfo, [])
             if let f = await next(timeout: 3, { $0.channel == NeoWire.chInfo && !$0.payload.isEmpty }) {
                 out.merge(NeoWire.parseTLV(Array(f.payload.dropLast(2)))) { a, _ in a }
@@ -371,6 +373,13 @@ final class NeoLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         try? await command(NeoWire.flagStatus, NeoWire.chInfo, [])
         if let f = await next(timeout: 3, { $0.channel == NeoWire.chInfo && !$0.payload.isEmpty }) { out[NeoWire.chInfo] = Array(f.payload.dropLast(2)) }
         return out
+    }
+
+    /// Whether the recorder is recording right now (by its button, the Boya app or this Mac), from its status table;
+    /// nil when it didn't answer. Asking for files while it records would end the recording, so nil counts as yes.
+    func isRecording() async -> Bool? {
+        guard let v = await readStatus()[NeoWire.attrRecord]?.first else { return nil }
+        return v != 0
     }
 
     func setAttr(_ attr: UInt8, _ value: [UInt8]) async throws {
@@ -551,7 +560,10 @@ final class NeoCollector: ObservableObject {
     @Published private(set) var storage: (totalKB: Int, freeKB: Int)?
     /// When a recording started from this Mac began (nil: not recording from here).
     @Published private(set) var recordingSince: Date?
-    private var actions: [(NeoLink) async -> Void] = []
+    /// Commands for the recorder, run when it's connected. Each expires: a recording asked for now must not start
+    /// hours later when the recorder comes back in range.
+    private var actions: [(deadline: Date, run: (NeoLink) async -> Void, expired: (() -> Void)?)] = []
+    private var recordStartQueued = false
     /// The mic gain to keep the recorder at; 0 leaves it as set on the recorder (or in the Boya app).
     var wantedGain: Int { s.int("RecorderMicGain") }
     static let gainSteps: [(db: Int, label: String)] = [(24, "Standard (24 dB)"), (18, "Lower (18 dB): for talking close or loud rooms")]
@@ -598,7 +610,8 @@ final class NeoCollector: ObservableObject {
     func stop(toast: Bool = true) {
         s.set("RecorderAutoCollect", false)
         actions.removeAll()
-        recordingSince = nil  // a recording started from here goes on until it's stopped on the device
+        recordStartQueued = false
+        recordingSince = nil  // a recording started from here goes on until it's stopped on the device (collecting checks first)
         task?.cancel(); task = nil
         link?.disconnect(); link = nil
         phase = .off
@@ -656,9 +669,16 @@ final class NeoCollector: ObservableObject {
     /// Starts a recording on the recorder from this Mac. Collecting pauses meanwhile: asking for files while it
     /// records would end the recording.
     func startRecording() {
-        guard recordingSince == nil else { return }
-        recordingSince = Date()
-        enqueue { l in try? await l.setAttr(NeoWire.attrRecord, [2]) }
+        guard recordingSince == nil, !recordStartQueued else { return }
+        recordStartQueued = true
+        enqueue(within: 20, expired: { [weak self] in
+            self?.recordStartQueued = false
+            Toast.shared.show("The recorder didn't start recording", "It isn't connected. Turn it on and bring it near the Mac, then try again.", ms: 7000)
+        }) { [weak self] l in
+            self?.recordStartQueued = false
+            guard (try? await l.setAttr(NeoWire.attrRecord, [2])) != nil else { return }
+            self?.recordingSince = Date()
+        }
     }
 
     /// Stops the recording started from this Mac; the recorder then offers it and it's collected as usual.
@@ -666,7 +686,7 @@ final class NeoCollector: ObservableObject {
     @discardableResult
     func stopRecording(wait: TimeInterval = 20) async -> UUID? {
         guard let since = recordingSince else { return nil }
-        enqueue { [weak self] l in
+        enqueue(within: 60, expired: { [weak self] in self?.recordingSince = nil }) { [weak self] l in
             try? await l.setAttr(NeoWire.attrRecord, [0])
             try? await Task.sleep(for: .milliseconds(1500))  // let it finish the file before asking for it
             self?.recordingSince = nil
@@ -684,20 +704,33 @@ final class NeoCollector: ObservableObject {
         if !hasDevice { RecorderSetupWindow.show(); return }
         if recordingSince == nil {
             startRecording()
-            Toast.shared.show("Recording on your Neo", "Run the command again to stop; it lands in Meetings.")
+            if isConnected { Toast.shared.show("Recording on your Neo", "Run the command again to stop; it lands in Meetings.") }
+            else { Toast.shared.show("Connecting to your Neo…", "It starts recording as soon as it's connected (within 20 s).") }
         } else {
             Task { await stopRecording() }
         }
     }
 
-    private func enqueue(_ action: @escaping (NeoLink) async -> Void) {
-        actions.append(action)
+    private func enqueue(within seconds: TimeInterval = 120, expired: (() -> Void)? = nil, _ action: @escaping (NeoLink) async -> Void) {
+        actions.append((Date().addingTimeInterval(seconds), action, expired))
         if hasDevice, !running { start(quiet: true) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.5) { [weak self] in self?.dropExpired() }
+    }
+
+    private func dropExpired() {
+        let now = Date()
+        let gone = actions.filter { $0.deadline < now }
+        actions.removeAll { $0.deadline < now }
+        gone.forEach { $0.expired?() }
     }
 
     private func runActions(_ l: NeoLink) async {
-        while !actions.isEmpty, l.isConnected { await actions.removeFirst()(l) }
+        dropExpired()
+        while !actions.isEmpty, l.isConnected { await actions.removeFirst().run(l) }
     }
+
+    /// Connected and talking to the recorder right now.
+    var isConnected: Bool { link?.isConnected == true }
 
     private func readStatus(_ l: NeoLink) async {
         let st = await l.readStatus()
@@ -741,8 +774,9 @@ final class NeoCollector: ObservableObject {
         gainCheckedAt = Date()
         var st = await l.readStatus()
         let want = wantedGain
-        let recording = (st[NeoWire.attrRecord]?.first ?? 0) != 0 || recordingSince != nil  // a jump mid-take would be heard
-        if want > 0, !recording, st[NeoWire.attrMicGain]?.first.map(Int.init) != want {
+        // Only on a full answer that says it isn't recording: a jump mid-take would be heard, and no answer proves nothing.
+        let idle = st[NeoWire.attrRecord]?.first == 0 && recordingSince == nil && !recordStartQueued
+        if want > 0, idle, let have = st[NeoWire.attrMicGain]?.first, Int(have) != want {
             try? await l.setAttr(NeoWire.attrMicGain, [UInt8(want)])
             try? await Task.sleep(for: .milliseconds(300))
             st = await l.readStatus()
@@ -782,7 +816,8 @@ final class NeoCollector: ObservableObject {
                     // other setting writes), so the wanted level is checked again every 30 s, not only on connecting.
                     if gainFlag || (wantedGain > 0 && Date().timeIntervalSince(gainCheckedAt) > 30) { await syncGain(l) }
                     await runActions(l)
-                    if recordingSince == nil { try await collectOnce(l) }
+                    // Never ask for files while it records (by its button, the Boya app or this Mac): that ends the recording.
+                    if recordingSince == nil, !recordStartQueued, await l.isRecording() == false { try await collectOnce(l) }
                     for _ in 0..<6 where !checkNowFlag && !gainFlag && actions.isEmpty && !Task.isCancelled { try await Task.sleep(for: .milliseconds(500)) }
                     checkNowFlag = false
                 }
@@ -853,6 +888,7 @@ final class NeoCollector: ObservableObject {
         let id = try await MeetingImport.importFile(tmp)
         if let m = MeetingStore.shared.meeting(id) {
             try? take.data.write(to: m.folder.appendingPathComponent(NeoCollector.originalName))
+            MeetingStore.shared.update(id) { $0.fromRecorder = true }
             Toast.shared.show("New recording from your Neo (\(MeetingFormat.clock(m.duration)))", "Click to open it in Meetings.", ms: 6000) { MeetingsWindow.show(select: id) }
         }
         // Clean up the sound first, so the transcript is made from (and the meeting opens with) the clearer version.

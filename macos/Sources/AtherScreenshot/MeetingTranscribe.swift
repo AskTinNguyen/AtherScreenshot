@@ -5,8 +5,10 @@ import Speech
 import FoundationModels
 #endif
 
-// Speech to words, on this Mac. macOS 26 and later: SpeechTranscriber (long-form, made for this). Earlier: on-device
-// SFSpeechRecognizer, in one-minute pieces. Nothing is ever sent off the Mac.
+// Speech to words, on this Mac. macOS 26 and later: SpeechTranscriber (long-form, made for this) for the languages
+// it has; for the others (Vietnamese, for one) the dictation model of the same framework, DictationTranscriber.
+// Earlier, or when neither has the language: on-device SFSpeechRecognizer, in one-minute pieces. Nothing is ever sent
+// off the Mac.
 enum MeetingSpeech {
     struct Result {
         var words: [TimedWord]
@@ -28,19 +30,35 @@ enum MeetingSpeech {
 
     @available(macOS 26, *)
     static func analyzer(_ url: URL, locale requested: Locale) async throws -> Result {
-        guard let loc = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
-            throw MeetingEdit.Failure.failed("This Mac can't transcribe \(requested.localizedString(forIdentifier: requested.identifier) ?? requested.identifier). Pick another language in Settings › Meetings.")
+        if let loc = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
+            let t = SpeechTranscriber(locale: loc, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+            let w = try await analyze(url, module: t) { () throws -> [TimedWord] in
+                var out: [TimedWord] = []
+                for try await r in t.results { out += words(r.text, r.range) }
+                return out
+            }
+            return Result(words: w, engine: "Apple speech recognition on this Mac", locale: loc.identifier)
         }
-        let t = SpeechTranscriber(locale: loc, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+        if let loc = await DictationTranscriber.supportedLocale(equivalentTo: requested) {
+            let t = DictationTranscriber(locale: loc, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [], attributeOptions: [.audioTimeRange])
+            let w = try await analyze(url, module: t) { () throws -> [TimedWord] in
+                var out: [TimedWord] = []
+                for try await r in t.results { out += words(r.text, r.range) }
+                return out
+            }
+            return Result(words: w, engine: "Apple dictation recognition on this Mac", locale: loc.identifier)
+        }
+        return try await legacy(url, locale: requested)
+    }
+
+    /// Runs `module` over the file while `collect` gathers its words.
+    @available(macOS 26, *)
+    private static func analyze(_ url: URL, module: any SpeechModule, collect gather: @escaping @Sendable () async throws -> [TimedWord]) async throws -> [TimedWord] {
         // The language model is downloaded by macOS the first time (once per language).
-        if let req = try await AssetInventory.assetInstallationRequest(supporting: [t]) { try await req.downloadAndInstall() }
-        let analyzer = SpeechAnalyzer(modules: [t])
+        if let req = try await AssetInventory.assetInstallationRequest(supporting: [module]) { try await req.downloadAndInstall() }
+        let analyzer = SpeechAnalyzer(modules: [module])
         let file = try AVAudioFile(forReading: url)
-        let collect = Task { () throws -> [TimedWord] in
-            var out: [TimedWord] = []
-            for try await r in t.results { out += words(r) }
-            return out
-        }
+        let collect = Task { try await gather() }
         do {
             if let last = try await analyzer.analyzeSequence(from: file) {
                 try await analyzer.finalizeAndFinish(through: last)
@@ -51,21 +69,21 @@ enum MeetingSpeech {
             collect.cancel()
             throw error
         }
-        return Result(words: try await collect.value, engine: "Apple speech recognition on this Mac", locale: loc.identifier)
+        return try await collect.value
     }
 
     @available(macOS 26, *)
-    static func words(_ r: SpeechTranscriber.Result) -> [TimedWord] {
+    static func words(_ text: AttributedString, _ whole: CMTimeRange) -> [TimedWord] {
         var out: [TimedWord] = []
-        for run in r.text.runs {
-            let s = String(r.text[run.range].characters)
+        for run in text.runs {
+            let s = String(text[run.range].characters)
             let range = run.audioTimeRange
             out += split(s, start: range.map { CMTimeGetSeconds($0.start) }, end: range.map { CMTimeGetSeconds($0.end) }, after: &out)
         }
         // A result without word times: one piece over its whole range.
         if out.isEmpty {
-            let text = String(r.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { out.append(TimedWord(start: CMTimeGetSeconds(r.range.start), end: CMTimeGetSeconds(r.range.end), text: text)) }
+            let t = String(text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { out.append(TimedWord(start: CMTimeGetSeconds(whole.start), end: CMTimeGetSeconds(whole.end), text: t)) }
         }
         return out
     }
@@ -107,7 +125,7 @@ enum MeetingSpeech {
             throw MeetingEdit.Failure.failed("Speech recognition isn't available for \(locale.identifier).")
         }
         guard rec.supportsOnDeviceRecognition else {
-            throw MeetingEdit.Failure.failed("This Mac can't transcribe \(locale.identifier) on the device, and meetings are never sent to a server.")
+            throw MeetingEdit.Failure.failed("This Mac can't transcribe \(locale.localizedString(forIdentifier: locale.identifier) ?? locale.identifier) on the device, and meetings are never sent to a server. Pick another language in Settings › Meetings.")
         }
         let asset = AVURLAsset(url: url)
         let duration = CMTimeGetSeconds(try await asset.load(.duration))
@@ -139,7 +157,7 @@ enum MeetingSpeech {
             }
         }
         if words.isEmpty && failures == pieces && pieces > 3 { throw MeetingEdit.Failure.failed("Speech recognition failed on every part of the recording.") }
-        return Result(words: words, engine: "Apple speech recognition on this Mac", locale: locale.identifier)
+        return Result(words: words, engine: "Apple speech recognition on this Mac (one minute at a time)", locale: locale.identifier)
     }
 }
 
@@ -294,12 +312,14 @@ final class MeetingPipeline {
         }
     }
 
-    func process(_ id: UUID, summarize: Bool? = nil) {
+    /// Transcribes (then summarizes) a meeting. `language`: a locale like vi-VN for this time only; nil uses the
+    /// language set in Settings › Meetings.
+    func process(_ id: UUID, summarize: Bool? = nil, language lang: String? = nil) {
         guard !running.contains(id), let m = MeetingStore.shared.meeting(id) else { return }
         running.insert(id)
         MeetingStore.shared.busy.insert(id)
         MeetingStore.shared.update(id) { $0.transcript = .running; $0.transcriptError = nil }
-        let language = Settings.shared.string("MeetingLanguage")
+        let language = lang ?? Settings.shared.string("MeetingLanguage")
         let wantSummary = summarize ?? Settings.shared.bool("MeetingSummarize")
         Task {
             var me: [TimedWord] = [], others: [TimedWord] = []
