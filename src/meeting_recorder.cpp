@@ -1274,8 +1274,9 @@ ATHER_TEST(meeting_recorder_records_two_tracks_on_one_timeline) {
     // A mix that was cut off is redone.
     DeleteFileW(saved.AudioPath().c_str());
     store.Reload();
-    CHECK(NeedsMix(*store.Find(saved.id)));
-    CHECK(MixMeetingTracks(*store.Find(saved.id), nullptr) && FileExists(saved.AudioPath()));
+    const auto unmixed = store.Find(saved.id);
+    CHECK(unmixed && NeedsMix(*unmixed));
+    if (unmixed) CHECK(MixMeetingTracks(*unmixed, nullptr) && FileExists(saved.AudioPath()));
 
     // Only a microphone that works: still recorded, with a notice.
     g_meetingTestSources = [](bool others) -> std::unique_ptr<MeetingTestSource> {

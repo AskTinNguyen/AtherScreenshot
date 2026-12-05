@@ -41,6 +41,7 @@ using std::min;
 #include "meeting_recorder.h"
 #include "meeting_store.h"
 #include "meeting_transcribe.h"
+#include "meetings_window.h"
 #include "palette.h"
 #include "pin.h"
 #include "quickprompts.h"
@@ -130,6 +131,8 @@ enum Cmd : int {
     CmdRecordMeeting,
     CmdMarkMeeting,
     CmdPauseMeeting,
+    CmdMeetings,
+    CmdOpenAudioToEdit,
     CmdInstallUpdate,  // tray and notification only: never from a link or the command line
     CmdExit,
     CmdRecentBase = 1000,
@@ -158,6 +161,8 @@ const CmdDef kCmds[] = {
     {CmdRecordMeeting, L"RecordMeeting", L"Record meeting audio: start / stop", L"meeting call zoom teams meet slack audio sound voice podcast transcript notes minutes record", 0xE720, L"Ctrl+Alt+M", false},
     {CmdMarkMeeting, L"MarkMeetingMoment", L"Mark this moment in the meeting", L"meeting marker flag bookmark important highlight", 0xE7C1, L"Ctrl+Alt+Shift+M", false},
     {CmdPauseMeeting, L"PauseMeeting", L"Pause / resume meeting recording", L"meeting break hold continue audio", 0xE769, L"", false},
+    {CmdMeetings, L"Meetings", L"Meetings (recordings, transcripts, audio editor)", L"meeting call transcript notes summary audio edit podcast library list play", 0xE8D6, L"", false},
+    {CmdOpenAudioToEdit, L"OpenAudioToEdit", L"Open audio to edit…", L"audio podcast voice memo m4a mp3 wav edit transcribe clean filler words import", 0xE8E5, L"", false},
     {CmdBugReport, L"BugReport", L"Bug report: start / stop", L"bug issue playtest report voice clip logs game qa", 0xEBE8, L"Ctrl+Alt+B", true},
     {CmdCopyLastBug, L"CopyLastBugReport", L"Copy last bug report", L"bug clipboard paste slack files clip logs", 0xE8C8, L"", false},
     {CmdOpenBugsFolder, L"OpenBugReportsFolder", L"Open bug reports folder", L"bug explorer directory files bundles", 0xE838, L"", false},
@@ -523,6 +528,8 @@ void ApplyEditorDefaults() {
                      [](const std::wstring& id) { TranscribeMeeting(id); }, [] { OpenSettings(); },
                      [](const wchar_t* key) { return g_settings.Hotkey(key); }});
     SetTranscribeHooks({[] { return g_settings.Raw(L"Meetings", L"MeetingLanguage", L""); }, [](const std::wstring& id) { OpenMeeting(id); }});
+    SetMeetingsWindowHost({g_iconBig, [] { Execute(CmdRecordMeeting, false); }, [](const wchar_t* key) { return g_settings.Hotkey(key); },
+                           [] { return g_settings.Raw(L"Meetings", L"MeetingTranscribe", L"1") != L"0"; }});
     if (MeetingStore::Shared().Root() != g_settings.CapturesFolder() + L"\\Meetings") {
         MeetingStore::Shared().SetCapturesFolder(g_settings.CapturesFolder());
         RetryMeetingMixes();
@@ -925,7 +932,7 @@ const std::vector<std::pair<Area, std::vector<int>>>& Layout() {
         {Area::Record, {CmdRecordVideo, CmdRecordGif, CmdRecordWindow, CmdStopRecording, CmdPauseRecording, CmdBugReport,
                         CmdCopyLastBug, CmdOpenBugsFolder, CmdToggleSystemAudio, CmdToggleMic, CmdToggleClicks, CmdToggleKeys,
                         CmdToggleGamepad}},
-        {Area::Audio, {CmdRecordMeeting, CmdMarkMeeting, CmdPauseMeeting}},
+        {Area::Audio, {CmdRecordMeeting, CmdMarkMeeting, CmdPauseMeeting, CmdMeetings, CmdOpenAudioToEdit}},
         {Area::Prompts, {CmdInsertQuickPrompt, CmdOpenQuickPrompts, CmdNewQuickPrompt, CmdNewQuickPromptFromClipboard,
                          CmdToggleQuickPrompts, CmdToggleAgents, CmdCopyAgentSetup}},
         {Area::App, {CmdEditSettings, CmdReloadSettings, CmdCheckUpdates, CmdToggleStartup, CmdAbout, CmdExit, CmdPalette}},
@@ -1044,10 +1051,8 @@ PaletteOptions MainPaletteOptions() {
     return o;
 }
 
-// A meeting from the palette or a notification. Until the Meetings window, its folder.
-void OpenMeeting(const std::wstring& id) {
-    if (auto m = MeetingStore::Shared().Find(id)) OpenPath(m->folder);
-}
+// A meeting from the palette or a notification: the Meetings window, with it open.
+void OpenMeeting(const std::wstring& id) { ShowMeetingsWindow(id); }
 
 void TogglePalette() {
     if (PaletteVisible()) return HidePalette(true);
@@ -1198,6 +1203,8 @@ void Execute(int id, bool deferCapture, bool untrusted) {
             if (MeetingRecording()) ToggleMeetingPause();
             else Notify(L"Not recording a meeting");
             break;
+        case CmdMeetings: ShowMeetingsWindow(); break;
+        case CmdOpenAudioToEdit: OpenAudioToEdit(); break;
         case CmdRuler: StartRuler(); break;
         case CmdRegionRedact: StartRegion(After::Redact); break;
         case CmdRenameLast: {
@@ -1496,6 +1503,7 @@ CliRequest ParseCli(const std::vector<std::wstring>& args) {
         {L"upload", CmdUploadLast},   {L"edit", CmdEditLast},         {L"pin", CmdPinLast},
         {L"open", CmdOpenLast},       {L"folder", CmdOpenFolder},     {L"quit", CmdExit},
         {L"exit", CmdExit},           {L"meeting", CmdRecordMeeting}, {L"mark", CmdMarkMeeting},
+        {L"meetings", CmdMeetings},   {L"open-audio", CmdOpenAudioToEdit},
     };
     for (size_t i = 0; i < args.size(); ++i) {
         std::wstring a = LowerStr(args[i]);
@@ -1762,9 +1770,9 @@ void ShowTrayMenu() {
                    CmdColorPicker, CmdRuler})
         add(id);
     sep();
-    for (int id : {CmdRecordVideo, CmdRecordGif, CmdRecordWindow}) add(id);
+    for (int id : {CmdRecordVideo, CmdRecordGif, CmdRecordWindow, CmdRecordMeeting}) add(id);
     sep();
-    for (int id : {CmdPalette, CmdHistory, CmdOpenFolder, CmdEditLast, CmdOpenImage, CmdUploadLast, CmdOpenQuickPrompts}) add(id);
+    for (int id : {CmdPalette, CmdHistory, CmdMeetings, CmdOpenFolder, CmdEditLast, CmdOpenImage, CmdUploadLast, CmdOpenQuickPrompts}) add(id);
     sep();
     for (int id : {CmdToggleClipboard, CmdToggleSave, CmdToggleCursor, CmdToggleAutoRedact, CmdToggleSystemAudio,
                    CmdToggleMic, CmdToggleStartup, CmdToggleAgents, CmdToggleQuickPrompts})
@@ -1940,7 +1948,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             return 0;
         }
         if (selftest) {  // unit tests (see selftest.h)
+            HWND dispatcher = StartUiDispatcher();  // work handed back to the UI thread runs while a test pumps messages
             const int failures = test::Run(filter);
+            StopUiDispatcher(dispatcher);
             Gdiplus::GdiplusShutdown(gdipToken);
             OleUninitialize();
             return failures;
@@ -2486,6 +2496,10 @@ ATHER_TEST(palette_meeting_commands_live_on_the_audio_tab) {
     CHECK(FindCmd(CmdMarkMeeting)->defaultHotkey == std::wstring(L"Ctrl+Alt+Shift+M"));
     CHECK_EQ(ParseCli({L"meeting"}).cmd, (int)CmdRecordMeeting);
     CHECK_EQ(ParseCli({L"mark"}).cmd, (int)CmdMarkMeeting);
+    CHECK_EQ(ParseCli({L"meetings"}).cmd, (int)CmdMeetings);
+    CHECK_EQ(ParseCli({L"open-audio"}).cmd, (int)CmdOpenAudioToEdit);
+    CHECK(std::find(audio.begin(), audio.end(), KeyOf(CmdMeetings)) != audio.end());
+    CHECK(std::find(audio.begin(), audio.end(), KeyOf(CmdOpenAudioToEdit)) != audio.end());
 }
 
 ATHER_TEST(meeting_settings_rows) {

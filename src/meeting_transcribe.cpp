@@ -194,14 +194,16 @@ ATHER_TEST(meeting_transcribes_each_track_into_lines) {
     CHECK(store.Save(m));
     TranscribeMeeting(m.id);
     CHECK(MeetingTranscribing(m.id) && store.busy.count(m.id));
-    CHECK(store.Find(m.id)->transcript == TranscriptState::Running);
+    CHECK(store.Find(m.id) && store.Find(m.id)->transcript == TranscriptState::Running);
     for (const ULONGLONG end = GetTickCount64() + 120000; MeetingTranscribing(m.id) && GetTickCount64() < end;) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
         Sleep(20);
     }
     CHECK(!MeetingTranscribing(m.id) && !store.busy.count(m.id));
-    const auto back = MeetingStore::Read(store.Find(m.id)->folder);
+    const auto found = store.Find(m.id);
+    CHECK(found.has_value());
+    const auto back = found ? MeetingStore::Read(found->folder) : std::nullopt;
     CHECK(back.has_value());
     if (back && back->transcript == TranscriptState::Failed) {
         // A runner without a recognizer: a clear message, kept on the meeting.
