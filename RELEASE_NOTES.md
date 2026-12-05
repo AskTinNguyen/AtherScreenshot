@@ -13,7 +13,7 @@
 ## What's new in this update (Windows, build 0.0.2.16): Meetings, the voice recorder and one-click AI apps
 
 Windows catches up with the Mac's audio features. Everything happens on your PC; nothing is uploaded. Meeting folders
-are the same on both, so a meeting recorded on one opens on the other. The Mac app stays at build 0.0.2.15.
+are the same on both, so a meeting recorded on one opens on the other.
 
 - **Record a meeting:** press **Ctrl+Alt+M** during a Zoom, Teams, Meet or Slack call, and again to stop. Everyone else (what Windows plays, from all apps or only the call's program) and you (your microphone) are recorded on separate tracks. A small bar shows the time and a level for each, with Mark (**Ctrl+Alt+Shift+M**), Pause, Stop and Discard. When a call app starts using the microphone, a notification offers to record.
 - **Transcript with who spoke:** made on your PC with Windows speech recognition, each line marked **You** or **Others**. Vietnamese has no Windows recognizer: such recordings keep their audio and say they can't be transcribed here, rather than guessing.
@@ -25,7 +25,7 @@ are the same on both, so a meeting recorded on one opens on the other. The Mac a
 - **Agent tools for meetings and the recorder:** the Mac's 15 tools, from `start_meeting_recording` to `collect_from_recorder`.
 - **Command palette tabs:** Recent, Capture, Record, Audio and Prompts & AI, opening on the one you used last; Ctrl+1–5 switch. While something records, its stop, pause and mark controls sit on top of every tab.
 
-## Next update (Mac): audio gallery, voice recorder, audio formats and one-click AI apps
+## What's new in this update (Mac, build 0.0.2.16): audio gallery, voice recorder, audio formats and one-click AI apps
 
 - **Audio gallery:** every meeting, opened audio file and voice-recorder recording as cards with their waveforms (Meetings › Audio gallery). Label them with tags, give them 1–5 stars, rename one or a batch at once ({n}, {name}, {date}, {length}), filter by stars, tags, source, date, length, transcript, summary, edits or cleaned-up sound, and sort by date, title, length or stars. ⌘- and ⇧-click select several; right-click, or 0–5, T and ⌫ in the gallery, act on all of them. The sidebar list filters and sorts the same way, and a meeting's stars and tags sit under its title.
 - **Boya Notra Neo voice recorder:** connect it once (Meetings › Connect a voice recorder…). The Mac finds the recorders nearby, closest first, so you pick yours, and a test recording proves it. Then every recording you stop on it lands in Meetings within seconds over Bluetooth, transcribed on your Mac, with the original file kept. Only your recorder is used; pause it from the Meetings sidebar to hand it back to the Boya app.

@@ -7,10 +7,10 @@
         "notes": "Pen strokes in the video editor can now be scaled (corners) and turned (handle above) right after you draw them."
     },
     "macos": {
-        "version": "0.0.2.15",
+        "version": "0.0.2.16",
         "url": "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-0.0.2-macOS.zip",
-        "sha256": "4183c46f8b922ecd017865fb183cf032568dbaf06ec9623d7ab0bd4366709af4",
-        "size": 6154624,
-        "notes": "Meetings: record a call's sound (\u2303\u2325M), get a transcript of who said what made on your Mac, and edit the audio by editing the text \u2014 remove filler words and long pauses, then export clean audio and notes."
+        "sha256": "5f98d9db866ca7faf5cec49d14f5b2370339677a12298ebf46fd71fe8712f189",
+        "size": 7291086,
+        "notes": "Audio gallery with tags and stars, the Boya Notra Neo voice recorder over Bluetooth, one-click sound clean-up, Vietnamese transcripts, M4A/WAV/FLAC export, one-click AI app setup, and tabs in the \u2318K palette."
     }
 }
