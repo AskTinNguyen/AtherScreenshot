@@ -22,3 +22,21 @@ Each entry says what I chose, why, and how to change it. The spec is [prompt.md]
 
 **D3. Ctrl+1…9 jump to a tab; Tab switches tabs only while the search is empty.**
 - **Why:** with text typed, Tab keeps moving the selection as before, so nothing a Windows user relied on changed.
+
+## Meeting data (milestone 2)
+
+**D4. meeting.json is written the way the Mac writes it.**
+- **What:** keys sorted, two-space indent, `"key" : value`, dates as `2026-12-05T05:56:00Z` (whole seconds: the Mac's
+  `.iso8601` decoder rejects fractions and would fall back to "now"), ids as uppercase UUIDs, and every field of each
+  marker, cut, output and summary (the Mac decodes those all-or-nothing, so a missing field would drop the whole list).
+- **Unknown keys:** top-level keys this version doesn't know are kept and written back unchanged. Unknown keys *inside*
+  a line, marker or cut are not kept: lines are rewritten by every transcription anyway, and the Mac has none today.
+- **Change it:** `MeetingToJson` / `MeetingFromJson` in `src/meeting.cpp`.
+
+**D5. Dates in exports are written one way, not the Windows locale's.**
+- **What:** "5 Dec 2026, 14:03" in transcript.md and the text export; folder names `yyyy-MM-dd HH-mm <title>` in local
+  time, as on the Mac. Folder names also replace `* ? " < > |` (not allowed on Windows) with `_`.
+- **Why:** the files travel between a Mac and a PC; one readable format beats two locales.
+
+**D6. The palette's Recent tab lists the 3 newest meetings.** Until the Meetings window lands (milestone 5) a meeting row
+opens the meeting's folder.

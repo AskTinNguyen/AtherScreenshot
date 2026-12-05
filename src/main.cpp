@@ -38,6 +38,7 @@ using std::min;
 #include "upload.h"
 #include "output.h"
 #include "overlay.h"
+#include "meeting_store.h"
 #include "palette.h"
 #include "pin.h"
 #include "quickprompts.h"
@@ -127,6 +128,7 @@ enum Cmd : int {
     CmdInstallUpdate,  // tray and notification only: never from a link or the command line
     CmdExit,
     CmdRecentBase = 1000,
+    CmdRecentMeetingBase = 2000,  // the Recent tab's newest meetings
 };
 
 struct CmdDef {
@@ -229,6 +231,8 @@ bool g_deferredUntrusted = false, g_delayedUntrusted = false;
 bool g_uploadAllowed = true;
 std::vector<std::wstring> g_mru;  // palette keys, most recently run first ([Palette] PaletteMRU)
 std::vector<std::wstring> g_recents;
+std::vector<std::wstring> g_recentMeetings;  // ids, for the Recent tab's meeting rows
+void OpenMeeting(const std::wstring& id);
 
 void Execute(int id, bool deferCapture, bool untrusted = false);
 void ApplyAgents();
@@ -506,6 +510,7 @@ void ApplyEditorDefaults() {
     SetFileNameTemplate(g_settings.fileNameTemplate);
     Library::Shared().SetFolder(g_settings.CapturesFolder());
     Library::Shared().SetAutoTag(g_settings.autoTag);
+    if (MeetingStore::Shared().Root() != g_settings.CapturesFolder() + L"\\Meetings") MeetingStore::Shared().SetCapturesFolder(g_settings.CapturesFolder());
     ApplyAgents();  // start or stop the MCP server to match
     ApplyQuickPrompts();
     ConfigureBugReports({g_settings.CapturesFolder(), g_settings.bugVoice, g_settings.bugLogPaths, g_settings.bugPreRollSeconds,
@@ -974,6 +979,20 @@ std::vector<PaletteItem> BuildPaletteItems(const LauncherContext& now) {
         p.tab = AreaTab(Area::Recent);
         items.push_back(std::move(p));
     }
+    // Then the newest meetings.
+    g_recentMeetings.clear();
+    for (const auto& m : MeetingStore::Shared().All()) {
+        if (g_recentMeetings.size() >= (size_t)kRecentMeetings) break;
+        std::wstring kw = L"recent recording meeting audio transcript";
+        for (const auto& t : m.tags) kw += L" " + t;
+        PaletteItem p{CmdRecentMeetingBase + (int)g_recentMeetings.size(), m.title,
+                      meeting_format::DateTime(m.created) + L"  ·  " + meeting_format::Clock(m.duration), kw,
+                      (wchar_t)(m.fromRecorder ? 0xE720 : 0xE8D6)};
+        p.key = L"meeting:" + m.id;
+        p.tab = AreaTab(Area::Recent);
+        items.push_back(std::move(p));
+        g_recentMeetings.push_back(m.id);
+    }
     return items;
 }
 std::vector<PaletteItem> BuildPaletteItems() { return BuildPaletteItems(NowRunning()); }
@@ -1001,6 +1020,11 @@ PaletteOptions MainPaletteOptions() {
         g_settings.WriteString(L"Palette", L"PaletteMRU", v);
     };
     return o;
+}
+
+// A meeting from the palette or a notification. Until the Meetings window, its folder.
+void OpenMeeting(const std::wstring& id) {
+    if (auto m = MeetingStore::Shared().Find(id)) OpenPath(m->folder);
 }
 
 void TogglePalette() {
@@ -1103,6 +1127,11 @@ void Execute(int id, bool deferCapture, bool untrusted) {
             HWND target = GetForegroundWindow();
             InsertQuickPrompt(p, target && !IsOwnWindow(target) ? target : nullptr);
         }
+        return;
+    }
+    if (id >= CmdRecentMeetingBase && id < CmdRecentMeetingBase + 100) {
+        const size_t i = id - CmdRecentMeetingBase;
+        if (i < g_recentMeetings.size()) OpenMeeting(g_recentMeetings[i]);
         return;
     }
     if (id >= CmdRecentBase) {
@@ -2374,4 +2403,26 @@ ATHER_TEST(palette_tab_strip_snapshot) {
         CHECK(SavePng(*img, std::wstring(out) + L"\\palette-tabs.png"));
         CHECK(SavePng(*search, std::wstring(out) + L"\\palette-search.png"));
     }
+}
+
+ATHER_TEST(palette_recent_tab_lists_the_newest_meetings) {
+    auto& store = MeetingStore::Shared();
+    const std::wstring before = store.Root();
+    store.SetCapturesFolder(test::TempDir());
+    for (int i = 0; i < 4; ++i) {
+        Meeting m;
+        m.id = NewUuid();
+        m.title = L"Meeting " + std::to_wstring(i);
+        m.created = 1796450160.0 + i * 3600;
+        m.folder = store.UniqueFolder(MeetingFolderName(m.created, m.title));
+        CHECK(store.Save(m));
+    }
+    std::vector<std::wstring> titles;
+    for (const auto& it : BuildPaletteItems({}))
+        if (it.key.starts_with(L"meeting:")) {
+            titles.push_back(it.title);
+            CHECK(it.tab == AreaTab(Area::Recent) && it.id >= CmdRecentMeetingBase);
+        }
+    CHECK((titles == std::vector<std::wstring>{L"Meeting 3", L"Meeting 2", L"Meeting 1"}));
+    store.SetCapturesFolder(before.size() > 9 ? before.substr(0, before.size() - 9) : test::TempDir());
 }
