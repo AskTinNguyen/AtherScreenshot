@@ -1,16 +1,16 @@
 {
-    "windows": {
-        "version": "0.0.2.13",
-        "url": "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-Setup-0.0.2.exe",
-        "sha256": "558fe82842f411b146155e2459269ba87c9fac4d0354453d7b4c9b5117a1ac4c",
-        "size": 5019648,
-        "notes": "Pen strokes in the video editor can now be scaled (corners) and turned (handle above) right after you draw them."
-    },
-    "macos": {
-        "version": "0.0.2.16",
-        "url": "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-0.0.2-macOS.zip",
-        "sha256": "5f98d9db866ca7faf5cec49d14f5b2370339677a12298ebf46fd71fe8712f189",
-        "size": 7291086,
-        "notes": "Audio gallery with tags and stars, the Boya Notra Neo voice recorder over Bluetooth, one-click sound clean-up, Vietnamese transcripts, M4A/WAV/FLAC export, one-click AI app setup, and tabs in the \u2318K palette."
-    }
+    "windows":  {
+                    "version":  "0.0.2.16",
+                    "url":  "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-Setup-0.0.2.exe",
+                    "sha256":  "7c78ed1b0f4164cba1cfcd83428d474bda7b6b30521a21917dfa1bff9be7df19",
+                    "size":  6462464,
+                    "notes":  "Meetings on Windows: record a call (Ctrl+Alt+M) with a transcript of who spoke, edit the audio by editing the text, the audio gallery, sound clean-up, the Boya Notra Neo voice recorder, M4A/WAV/FLAC export, one-click AI app setup, and tabs in the command palette."
+                },
+    "macos":  {
+                  "version":  "0.0.2.16",
+                  "url":  "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-0.0.2-macOS.zip",
+                  "sha256":  "5f98d9db866ca7faf5cec49d14f5b2370339677a12298ebf46fd71fe8712f189",
+                  "size":  7291086,
+                  "notes":  "Audio gallery with tags and stars, the Boya Notra Neo voice recorder over Bluetooth, one-click sound clean-up, Vietnamese transcripts, M4A/WAV/FLAC export, one-click AI app setup, and tabs in the ⌘K palette."
+              }
 }
