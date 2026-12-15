@@ -59,6 +59,8 @@ enum Cmd: String, CaseIterable {
     case toggleSave = "ToggleSaveToFile"
     case toggleCursor = "ToggleCaptureCursor"
     case toggleLogin = "ToggleLaunchAtLogin"
+    case windowLayouts = "WindowLayouts"
+    case toggleSnapDrag = "ToggleSnapByDragging"
     case settings = "EditSettings"
     case checkUpdates = "CheckForUpdates"
     case toggleAgents = "ToggleAiAgents"
@@ -136,6 +138,8 @@ let kCmds: [CmdDef] = [
     CmdDef(cmd: .toggleSave, title: "Save to file after capture", keywords: "toggle setting disk png", icon: "square.and.arrow.down", hotkey: "", capture: false),
     CmdDef(cmd: .toggleCursor, title: "Include mouse cursor", keywords: "toggle setting pointer", icon: "cursorarrow", hotkey: "", capture: false),
     CmdDef(cmd: .toggleLogin, title: "Launch at login", keywords: "toggle startup boot autostart", icon: "power", hotkey: "", capture: false),
+    CmdDef(cmd: .windowLayouts, title: "Window layouts…", keywords: "window snap arrange tile magnet split half third quarter shortcuts edit import gap", icon: "rectangle.split.2x1", hotkey: "", capture: false),
+    CmdDef(cmd: .toggleSnapDrag, title: "Snap windows dragged to an edge", keywords: "toggle window snap arrange tile magnet drag corner", icon: "rectangle.lefthalf.inset.filled.arrow.left", hotkey: "", capture: false),
     CmdDef(cmd: .settings, title: "Settings", keywords: "preferences options config hotkeys shortcuts keyboard", icon: "gearshape", hotkey: "", capture: false),
     CmdDef(cmd: .toggleAgents, title: "Allow AI agents (MCP)", keywords: "toggle mcp claude codex agent ai automation llm", icon: "sparkles", hotkey: "", capture: false),
     CmdDef(cmd: .copyAgentSetup, title: "Copy AI agent setup (MCP)", keywords: "mcp claude codex agent ai config connect", icon: "doc.on.clipboard", hotkey: "", capture: false),
@@ -152,5 +156,5 @@ let kCliNames: [String: Cmd] = [
     "scroll": .scrolling, "ruler": .ruler, "ocr": .ocr, "color": .colorPicker, "record": .recordVideo,
     "gif": .recordGif, "recordwindow": .recordWindow, "stop": .stopRecording, "pause": .pauseRecording,
     "meeting": .recordMeeting, "mark": .markMeeting, "meetings": .meetings, "neo": .collectRecorder, "neo-record": .recordOnRecorder,
-    "history": .history, "palette": .palette, "folder": .openFolder, "settings": .settings, "quit": .quit,
+    "layouts": .windowLayouts, "history": .history, "palette": .palette, "folder": .openFolder, "settings": .settings, "quit": .quit,
 ]

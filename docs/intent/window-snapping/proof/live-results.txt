@@ -1,0 +1,88 @@
+Accessibility: true
+State: ready; shortcuts not active: []
+Display 1496×967, usable (0.0, 28.0, 1496.0, 892.0), landscape, gap 0, 1 display(s)
+
+— every layout
+ok   Left: 0,28 748×891
+ok   Right: 748,28 748×891
+ok   Up: 0,28 1496×446
+ok   Down: 0,474 1496×446
+ok   Top Left: 0,28 748×446
+ok   Top Right: 748,28 748×446
+ok   Bottom Left: 0,474 748×446
+ok   Bottom Right: 748,474 748×446
+ok   Left Third: 0,28 499×891
+ok   Center Third: 499,28 498×891
+ok   Right Third: 997,28 499×891
+ok   Left Two Thirds: 0,28 997×891
+ok   Center Two Thirds: 249,28 998×891
+ok   Right Two Thirds: 499,28 997×891
+ok   Maximize: 0,28 1496×891
+ok   Center keeps the size: 0,29 1496×891
+ok   Restore, after all of that: 420,252 560×408
+
+— shortcuts, pressed
+ok   ⌃⌥← Left: 0,28 748×891
+ok   ⌃⌥→ Right: 748,28 748×891
+ok   ⌃⌥↑ Up: 0,28 1496×446
+ok   ⌃⌥↓ Down: 0,474 1496×446
+ok   ⌃⌥⇧I Top Right: 748,28 748×446
+ok   ⌃⌥⇧F Center Third: 499,28 498×891
+ok   ⌃⌥⇧T Right Two Thirds: 499,28 997×891
+ok   ⌃⌥↩ Maximize: 0,28 1496×891
+ok   ⌃⌥⌫ Restore: 420,252 560×408
+
+— drags
+     macOS's own tiling: off in its settings
+ok   drag to 1,483 → left: 0,28 748×891
+ok   drag to 1494,483 → right: 748,28 748×891
+ok   drag to 1494,6 → topRight: 748,28 748×446
+ok   drag to 1,965 → bottomLeft: 0,474 748×446
+ok   drag to 748,1 → maximize: 0,28 1496×891
+ok   drag to 1,154 → up: 0,28 1496×446
+ok   drag to 224,965 → leftThird: 0,28 499×892
+ok   drag to 493,965 → leftTwoThirds: 0,28 997×892
+ok   drag to 748,965 → centerThird: 499,28 498×892
+ok   drag to 748,846 → centerTwoThirds: 249,28 998×892
+ok   macOS's own tiling stayed out of it
+ok   dragged away: its old size is back (560×408)
+ok   dragged away: still under the pointer
+ok   dropped in the middle: not snapped: 527,401 560×408
+ok   dropped above the bottom edge: not snapped
+ok   resized by its edge to the display's edge: not snapped: 2,28 1494×892
+ok   a window of Ather Screenshot's own, dragged → leftThird: 0,28 499×892
+ok   one with a fixed size keeps it
+
+— ⌥ held
+ok   the window is left to macOS
+
+— both tiling: the layout wins
+ok   drag to 1,154 → up: 0,28 1496×446
+ok   drag to 224,965 → leftThird: 0,28 499×892
+ok   drag to 493,965 → leftTwoThirds: 0,28 997×892
+ok   drag to 748,965 → centerThird: 499,28 498×892
+ok   drag to 1494,6 → topRight: 748,28 748×446
+ok   drag to 1,154 → up: 0,28 1496×446
+ok   drag to 224,965 → leftThird: 0,28 499×892
+ok   drag to 493,965 → leftTwoThirds: 0,28 997×892
+ok   drag to 748,965 → centerThird: 499,28 498×892
+ok   drag to 1494,6 → topRight: 748,28 748×446
+ok   macOS was tiling as well
+
+— windows that can't take any size
+ok   at least 900 wide, right third: against the right edge, on screen (596–1496)
+ok   fixed size, bottom right: in the corner, size kept
+
+— two windows side by side
+
+— agents, and the menu, palette and command line
+ok   arrange_window: a layout by name: 748,28 748×446
+ok   arrange_window: an exact size: 200,100 800×600
+ok   by name, for the app that was in front: 499,28 498×891
+
+— the green button
+ok   resting on it shows the layouts
+ok   still open while the pointer goes to it
+ok   a click runs the layout: 0,28 748×891
+ok   and closes it
+65 passed, 0 failed

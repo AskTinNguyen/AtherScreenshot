@@ -81,6 +81,15 @@ private let rows: [Row] = {
         Row(key: "Recorder.Device", title: "Voice recorder (Boya Notra Neo)", section: "Meetings", keywords: "boya notra neo voice recorder bluetooth device collect import dictaphone", kind: .custom("recorder")),
         Row(key: "MeetingDetect", title: "Offer to record when a call starts (Zoom, Teams, Meet, Slack… using the microphone)", section: "Meetings",
             keywords: "meeting detect call automatic notify", kind: .toggle),
+        Row(key: "Snap.Status", title: "Window layouts", section: "Windows", keywords: "snap arrange tile magnet accessibility permission import layouts shortcuts edit", kind: .custom("snap")),
+        Row(key: "WindowSnap", title: "Arrange windows with shortcuts, menus and dragging", section: "Windows", keywords: "snap tile magnet half split layout", kind: .toggle),
+        Row(key: "SnapDrag", title: "Snap windows dragged to an edge or corner", section: "Windows", keywords: "snap tile magnet drag mouse", kind: .toggle, shownWhen: "WindowSnap"),
+        Row(key: "SnapRestoreSize", title: "Give a window its old size back when it's dragged away", section: "Windows", keywords: "snap unsnap restore original", kind: .toggle, shownWhen: "WindowSnap"),
+        Row(key: "SnapGreenButton", title: "Show the layouts when pointing at a window's green button", section: "Windows", keywords: "snap zoom maximize button hover menu", kind: .toggle, shownWhen: "WindowSnap"),
+        Row(key: "SnapGap", title: "Gap between windows", section: "Windows", keywords: "snap margin padding space", kind: .number(0...64, 2, "pt"), shownWhen: "WindowSnap"),
+        Row(key: "SnapEdge", title: "How close to an edge a drag snaps", section: "Windows", keywords: "snap sensitivity distance trigger area", kind: .number(2...80, 2, "pt"), shownWhen: "WindowSnap"),
+        Row(key: "SnapExcluded", title: "Leave these apps alone (bundle ids or names, separated by ;)", section: "Windows", keywords: "snap exclude ignore apps",
+            kind: .text("com.apple.systempreferences; Calculator", secure: false), shownWhen: "WindowSnap"),
         Row(key: "AllowAgents", title: "Allow AI agents (MCP): Claude Code, Codex and other agents on this Mac can take screenshots, record and search the gallery",
             section: "AI agents", keywords: "mcp claude codex agent automation llm", kind: .toggle),
         Row(key: "Agents.Clients", title: "Connect your AI apps", section: "AI agents", keywords: "mcp claude desktop code codex chatgpt antigravity gemini cursor connect one click setup", kind: .custom("agentClients")),
@@ -113,7 +122,7 @@ private let rows: [Row] = {
     return r
 }()
 
-private let sections = ["General", "Capture", "Recording", "Meetings", "Bug reports", "Editor", "Gallery", "Upload", "AI agents", "QuickPrompts", "Updates", "Shortcuts"]
+private let sections = ["General", "Capture", "Recording", "Meetings", "Bug reports", "Editor", "Gallery", "Upload", "Windows", "AI agents", "QuickPrompts", "Updates", "Shortcuts"]
 
 struct SettingsView: View {
     @ObservedObject var s = Settings.shared
@@ -216,6 +225,7 @@ struct SettingsView: View {
             })).tint(Color(nsColor: Theme.accent))
         case .custom(let id):
             if id == "agentClients" { AgentClientsRow() }
+            else if id == "snap" { SnapSettingsRow() }
             else if id == "recorder" { RecorderSettingsRow() }
             else if id.hasPrefix("meeting") { MeetingSettingsRow(id: id, title: row.title) } else { QuickPromptsSettingsRow(id: id) }
         case .hotkey(let cmd):
@@ -227,7 +237,7 @@ struct SettingsView: View {
                     }
                 }
                 Spacer()
-                HotkeyField(cmd: cmd, text: s.hotkey(cmd)).frame(width: 150, height: 24)
+                HotkeyField(text: s.hotkey(cmd)) { AppDelegate.assign($0, to: cmd) }.frame(width: 150, height: 24)
             }
         }
     }
@@ -239,22 +249,21 @@ final class HotkeyStatus: ObservableObject {
 }
 
 // Click, then press the shortcut. ⎋ cancels, ⌫ clears. A shortcut used by another command moves here.
-private struct HotkeyField: NSViewRepresentable {
-    let cmd: Cmd
+struct HotkeyField: NSViewRepresentable {
     let text: String
+    let onChange: (String) -> Void  // "" clears it
 
     func makeNSView(context: Context) -> RecorderView {
-        let v = RecorderView()
-        v.cmd = cmd
-        return v
+        RecorderView()
     }
     func updateNSView(_ v: RecorderView, context: Context) {
         v.value = text
+        v.onChange = onChange
         v.needsDisplay = true
     }
 
     final class RecorderView: NSView {
-        var cmd: Cmd = .palette
+        var onChange: (String) -> Void = { _ in }
         var value = ""
         private var recording = false { didSet { needsDisplay = true } }
 
@@ -272,19 +281,17 @@ private struct HotkeyField: NSViewRepresentable {
         }
 
         override func keyDown(with e: NSEvent) {
+            let bare = e.modifierFlags.intersection([.control, .option, .shift, .command]).isEmpty   // ⌃⌥⌫ is a shortcut like any other
             switch Int(e.keyCode) {
             case kVK_Escape: window?.makeFirstResponder(nil)
-            case kVK_Delete, kVK_ForwardDelete:
-                Settings.shared.set("Hotkey." + cmd.rawValue, "")
+            case kVK_Delete where bare, kVK_ForwardDelete where bare:
+                onChange("")
                 window?.makeFirstResponder(nil)
             default:
                 let hk = Hotkey.from(event: e)
                 // Needs ⌃, ⌥ or ⌘ (⇧ alone would swallow capital letters system-wide), unless it's a function key.
                 guard !hk.text.isEmpty, !hk.mods.subtracting(.shift).isEmpty || hk.isFunctionKey else { NSSound.beep(); return }
-                for c in kCmds where c.cmd != cmd && Hotkey.parse(Settings.shared.hotkey(c.cmd)) == hk {
-                    Settings.shared.set("Hotkey." + c.cmd.rawValue, "")
-                }
-                Settings.shared.set("Hotkey." + cmd.rawValue, hk.text)
+                onChange(hk.text)
                 window?.makeFirstResponder(nil)
             }
         }

@@ -23,7 +23,7 @@ final class LauncherTests: XCTestCase {
         let placed = Area.layout.flatMap(\.1)
         XCTAssertEqual(placed.count, Set(placed).count, "a command is listed twice")
         XCTAssertEqual(Set(placed), Set(Cmd.allCases), "a command has no tab")
-        XCTAssertEqual(Area.tabs.map(\.title), ["Recent", "Capture", "Record", "Audio", "Prompts & AI"])
+        XCTAssertEqual(Area.tabs.map(\.title), ["Recent", "Capture", "Record", "Audio", "Windows", "Prompts & AI"])
         XCTAssertNil(Area.app.tab)
     }
 
@@ -34,7 +34,7 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(m.view(query: "", tab: t(.audio)).rows.prefix(2), [Cmd.recordMeeting.rawValue, Cmd.meetings.rawValue])
         XCTAssertEqual(m.view(query: "", tab: t(.prompts)).rows.first, Cmd.insertQuickPrompt.rawValue)
         // App commands are on no tab.
-        for t in 0..<5 { XCTAssertFalse(m.view(query: "", tab: t).rows.contains(Cmd.settings.rawValue)) }
+        for t in 0..<tabs.count { XCTAssertFalse(m.view(query: "", tab: t).rows.contains(Cmd.settings.rawValue)) }
     }
 
     func testStopAndMeetingControlsHiddenWhenIdle() {
@@ -46,7 +46,7 @@ final class LauncherTests: XCTestCase {
     func testMeetingRowsPinnedOnEveryTab() {
         let m = model(items(LauncherContext(meeting: true)))
         let pinned = [Cmd.recordMeeting, .markMeeting, .pauseMeeting].map(\.rawValue)
-        for t in 0..<5 {
+        for t in 0..<tabs.count {
             let rows = m.view(query: "", tab: t).rows
             XCTAssertEqual(Array(rows.prefix(3)), pinned, "tab \(t)")
             XCTAssertEqual(rows.filter { pinned.contains($0) }.count, 3, "pinned rows listed twice on tab \(t)")
@@ -73,7 +73,7 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(v.rows.first, Cmd.settings.rawValue, "search finds commands that are on no tab")
         let q = m.view(query: "quickprompt", tab: 0)
         XCTAssertTrue(q.rows.allSatisfy { Area.of(Cmd(rawValue: $0)!) == .prompts })
-        XCTAssertEqual(q.dimmed, [t(.recent), t(.capture), t(.record), t(.audio)])
+        XCTAssertEqual(q.dimmed, [t(.recent), t(.capture), t(.record), t(.audio), t(.windows)])
         XCTAssertEqual(m.view(query: "", tab: 0).dimmed, [])
     }
 

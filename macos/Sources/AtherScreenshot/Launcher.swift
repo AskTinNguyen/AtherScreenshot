@@ -6,9 +6,9 @@ import Foundation
 /// The palette's tabs. `recent` lists what you ran or made lately; `app` has no tab: its commands (settings, updates,
 /// quit…) are found by searching.
 enum Area: Int, CaseIterable {
-    case recent, capture, record, audio, prompts, app
+    case recent, capture, record, audio, windows, prompts, app
 
-    static let tabs: [Area] = [.recent, .capture, .record, .audio, .prompts]
+    static let tabs: [Area] = [.recent, .capture, .record, .audio, .windows, .prompts]
     static let recentCommands = 6   // how many recently run commands the Recent tab lists
     var title: String {
         switch self {
@@ -16,6 +16,7 @@ enum Area: Int, CaseIterable {
         case .capture: "Capture"
         case .record: "Record"
         case .audio: "Audio"
+        case .windows: "Windows"
         case .prompts: "Prompts & AI"
         case .app: "App"
         }
@@ -32,6 +33,7 @@ enum Area: Int, CaseIterable {
         (.record, [.recordVideo, .recordGif, .recordWindow, .stopRecording, .pauseRecording, .bugReport, .copyLastBug,
                    .openBugsFolder, .toggleSystemAudio, .toggleMic, .toggleClicks, .toggleKeys, .toggleGamepad]),
         (.audio, [.recordMeeting, .markMeeting, .pauseMeeting, .meetings, .openAudio, .recordOnRecorder, .collectRecorder]),
+        (.windows, [.windowLayouts, .toggleSnapDrag]),   // below the layouts themselves (AppDelegate.paletteItems)
         (.prompts, [.insertQuickPrompt, .openQuickPrompts, .newQuickPrompt, .newQuickPromptFromClipboard,
                     .toggleQuickPrompts, .toggleAgents, .copyAgentSetup]),
         (.app, [.settings, .checkUpdates, .toggleLogin, .about, .quit, .palette]),

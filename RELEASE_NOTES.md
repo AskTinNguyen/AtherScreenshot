@@ -10,6 +10,19 @@
 - **Updates:** from 0.0.2 on, the Mac app updates itself too ("Check for updates…" in the menu bar or the palette). Run it from Applications, not from the disk image.
 - **Controllers:** on the Mac, Xbox, PlayStation and MFi controllers work directly.
 
+## What's new in this update (Mac, build 0.0.2.17): window layouts
+
+Arrange windows the way Magnet does, without another app running.
+
+- **Drag to snap:** drag a window to an edge for a half, a corner for a quarter, the top to maximize, or along the bottom for thirds and two thirds. A preview shows where it will land. Drag it away and its old size comes back; hold ⌥ to drag without snapping.
+- **Shortcuts:** ⌃⌥ with the arrows for halves, ↩ maximize, C center, ⌫ restore, and ⌃⌥⌘ ← → for the previous or next display. Quarters, thirds and two thirds are letters on ⌃⌥⇧. None of the capture shortcuts changed.
+- **Menus:** "Arrange window" in the menu bar, a new **Windows** tab in the ⌘K palette (so ⌘1–6 switch tabs), and a row of layouts when the pointer rests on a window's green button.
+- **Your own layouts:** draw the area and the trigger areas on a grid, give it a shortcut, and reorder the list, separately for landscape and portrait displays. Four columns, sixths and eighths are ready-made. Save them to a file for another Mac.
+- **Coming from Magnet:** import your layouts and shortcuts in one click, or switch to Magnet's default keys. While Magnet or another window manager runs, these layouts pause.
+- **Settings › Windows:** gaps between windows, how close to an edge a drag snaps, and apps to leave alone.
+- **For scripts and agents:** `AtherScreenshot snap left`, `atherscreenshot://snap?left`, and the agent tools `list_window_layouts` and `arrange_window`.
+- **Needs Accessibility** (System Settings › Privacy & Security). Until it's allowed, nothing changes; if you already allowed it for QuickPrompts, it works right after the update. Settings › Windows turns it off.
+
 ## What's new in this update (Windows, build 0.0.2.16): Meetings, the voice recorder and one-click AI apps
 
 Windows catches up with the Mac's audio features. Everything happens on your PC; nothing is uploaded. Meeting folders

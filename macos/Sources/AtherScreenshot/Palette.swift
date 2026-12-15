@@ -6,6 +6,7 @@ struct PaletteItem {
     var title: String
     var keywords = ""
     var icon = "circle"
+    var image: NSImage? = nil   // drawn instead of the symbol
     var hint = ""          // shortcut or detail on the right
     var toggled: Bool? = nil
     var tab: Int? = nil     // which tab lists it (nil: found by search only)
@@ -258,7 +259,7 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
 
     private func key(_ e: NSEvent) -> Bool {
         if e.keyCode == UInt16(kVK_ANSI_K) && e.modifierFlags.contains(.command) { close(); restoreFocus(); return true }
-        // ⌘1…⌘5 jump to a tab.
+        // ⌘1…⌘6 jump to a tab.
         if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, let ch = e.charactersIgnoringModifiers,
            let n = Int(ch), n >= 1, n <= tabTitles.count { select(tab: n - 1); return true }
         return false
@@ -304,7 +305,7 @@ final class Palette: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTex
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = shown[row]
         let v = NSView()
-        let icon = NSImageView(image: NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) ?? NSImage())
+        let icon = NSImageView(image: item.image ?? NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = item.pinned ? .systemRed : Theme.textDim
         icon.symbolConfiguration = .init(pointSize: 14, weight: .regular)
         let title = NSTextField(labelWithString: item.title)

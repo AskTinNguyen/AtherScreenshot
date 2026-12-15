@@ -770,6 +770,50 @@ enum Agent {
         return MCP.result(["prompts": list])
     }
 
+    // MARK: window layouts (WindowSnap)
+
+    private static func layoutScreen(_ a: JSON) throws -> NSScreen? {
+        guard let i = MCP.int(a["display"]) else { return nil }
+        guard NSScreen.screens.indices.contains(i) else { throw MCP.failed("No display \(i): get_status lists them.") }
+        return NSScreen.screens[i]
+    }
+
+    static func listWindowLayouts(_ a: JSON, snapper: WindowSnapper = .shared) throws -> JSON {
+        guard let screen = try layoutScreen(a) ?? NSScreen.screens.first else { throw MCP.failed("There's no display.") }
+        let axis = WindowSnapper.axis(screen)
+        var d: JSON = ["orientation": axis.rawValue, "usable": rect(WindowSnapper.usable(screen)), "layouts": snapper.store.layouts[axis].map { l -> JSON in
+            var j: JSON = ["id": l.id, "name": l.name]
+            if !l.hotkey.isEmpty { j["shortcut"] = Hotkey.display(l.hotkey) }
+            if l.kind == .area { j["rect"] = rect(SnapLayouts.frame(l.area, axis, in: WindowSnapper.usable(screen), gap: CGFloat(s.int("SnapGap")))) }
+            return j
+        }]
+        do { try snapper.requireReady(ask: false); d["ready"] = true } catch { d["ready"] = false; d["problem"] = error.localizedDescription }
+        return MCP.result(d)
+    }
+
+    static func arrangeWindow(_ a: JSON, snapper: WindowSnapper = .shared) throws -> JSON {
+        let name = MCP.str(a["layout"]) ?? "", sides = ["x", "y", "width", "height"].map { MCP.num(a[$0]) }
+        let framed = sides.contains { $0 != nil }
+        guard name.isEmpty == framed else { throw MCP.failed("Give a layout, or x, y, width and height.") }
+        guard !framed || !sides.contains(where: { $0 == nil }) else { throw MCP.failed("A rectangle needs x, y, width and height.") }
+        guard !framed || (sides[2]! >= 1 && sides[3]! >= 1) else { throw MCP.failed("width and height must be at least 1.") }
+        let screen = try layoutScreen(a)
+        try snapper.requireReady(ask: false)
+        let info = try findWindow(a)
+        guard !snapper.isExcluded(NSRunningApplication(processIdentifier: info.pid)) else {
+            throw MCP.failed("\(info.app) is on the person's “Leave these apps alone” list (Settings › Windows).")
+        }
+        guard let w = try snapper.resolve(.init(id: info.id, pid: info.pid, frame: info.frame), title: info.title) else { throw MCP.failed("\(info.app) doesn't let this window be moved.") }
+        let end: CGRect
+        if framed {
+            end = try snapper.run(frame: CGRect(x: sides[0]!, y: sides[1]!, width: sides[2]!, height: sides[3]!), on: w)
+        } else {
+            let l = try screen.map { try snapper.layout(name, on: WindowSnapper.axis($0)) } ?? snapper.layout(name, for: w)
+            end = try snapper.run(l, on: w, display: screen)
+        }
+        return MCP.result(["id": Int(info.id), "title": info.title, "app": info.app, "rect": rect(end)])
+    }
+
     // MARK: the tool list
 
     private static let targetProps: JSON = [
@@ -901,10 +945,22 @@ enum Agent {
             tool("run_command", "Run a palette command",
                  "Runs any command from the command palette, like pressing its shortcut. Commands that select a region wait for the person at the computer. Commands:" + commandList,
                  schema(["command": ["type": "string", "enum": commands.map(\.cmd.rawValue)]], required: ["command"]), sync(runCommand)),
+            tool("list_window_layouts", "List window layouts",
+                 "The person's window layouts (halves, thirds, quarters and their own) with ids, names, shortcuts and the rectangle each gives on a display, and whether windows can be arranged right now.",
+                 schema(["display": ["type": "integer", "minimum": 0, "description": "Display index from get_status. Default: the main display."]]),
+                 readOnly: true, sync { a in try listWindowLayouts(a) }),
+            tool("arrange_window", "Move or resize a window",
+                 "Puts a window into a layout from list_window_layouts (e.g. left, maximize, rightThird, center, nextDisplay, or restore for its old place), or at x, y, width, height. Good for setting up a test: a game at an exact size, or two windows side by side. Returns where the window ended up; some apps have a smallest size. Doesn't bring the window forward.",
+                 schema(["window_id": ["type": "integer", "description": "Window id from list_windows. Default: the active window."],
+                         "window_title": ["type": "string", "description": "Part of a window title or app name."],
+                         "layout": ["type": "string", "description": "A layout's id or name. Leave out x, y, width and height."],
+                         "display": ["type": "integer", "minimum": 0, "description": "Put the layout on this display. Default: the one the window is on."],
+                         "x": ["type": "number"], "y": ["type": "number"], "width": ["type": "number", "minimum": 1], "height": ["type": "number", "minimum": 1]]),
+                 sync { a in try arrangeWindow(a) }),
         ] + MeetingTools.tools()
     }
 
-    static let instructions = "Ather Screenshot is a screenshot and screen-recording app running on this computer. Use it to see the screen and to record what happens, e.g. while playtesting a game: take_screenshot to look (and keep tagged evidence), start_recording / add_marker / stop_recording for gameplay sessions, get_video_frames to review a recording, read_text to read on-screen text, list_captures to find earlier captures. For calls: start_meeting_recording / stop_meeting_recording record a meeting's sound, list_meetings browses and filters the audio gallery (tags, stars, source), organize_meeting renames, stars and tags recordings, get_meeting reads its transcript (who said what, with times), edit_meeting cleans it up and cuts it, export_meeting writes the edited audio and transcript; import_audio brings in any audio file; save_meeting_audio saves it as m4a, wav or flac; clean_up_sound removes background noise and evens out levels. A Boya Notra Neo voice recorder set up on this Mac: recorder_status (mic level, battery, storage), record_on_recorder starts and stops a recording on it, and collect_from_recorder brings its new recordings in as meetings. Coordinates are screen points; get_status lists the displays. Everything is saved in the user's captures folder and gallery."
+    static let instructions = "Ather Screenshot is a screenshot and screen-recording app running on this computer. Use it to see the screen and to record what happens, e.g. while playtesting a game: take_screenshot to look (and keep tagged evidence), start_recording / add_marker / stop_recording for gameplay sessions, get_video_frames to review a recording, read_text to read on-screen text, list_captures to find earlier captures. For calls: start_meeting_recording / stop_meeting_recording record a meeting's sound, list_meetings browses and filters the audio gallery (tags, stars, source), organize_meeting renames, stars and tags recordings, get_meeting reads its transcript (who said what, with times), edit_meeting cleans it up and cuts it, export_meeting writes the edited audio and transcript; import_audio brings in any audio file; save_meeting_audio saves it as m4a, wav or flac; clean_up_sound removes background noise and evens out levels. A Boya Notra Neo voice recorder set up on this Mac: recorder_status (mic level, battery, storage), record_on_recorder starts and stops a recording on it, and collect_from_recorder brings its new recordings in as meetings. arrange_window moves and resizes a window into one of the person's window layouts (list_window_layouts) or an exact rectangle, e.g. to test a game at a given size or put two windows side by side. Coordinates are screen points; get_status lists the displays. Everything is saved in the user's captures folder and gallery."
 }
 
 // Review notes the app adds to a video's sidecar ("<video>.notes.json", the Windows video editor's format) by itself: AI

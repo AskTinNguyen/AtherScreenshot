@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             exit(Logo.writeIconset(URL(fileURLWithPath: args[1])) ? 0 : 1)
         }
         if args.first == "--bench-export" || args.first == "--bench-compare" { exit(VideoBench.main(args)) }
+        if args.first == "--snap-target" { SnapCheck.runTarget() }
+        if args.first == "--snap-check", args.count >= 2 { SnapCheck.run(args[1]) }
         if args.first == "--mcp" { exit(Agent.runBridge()) }  // started by an AI agent: stdio MCP, see MCP.swift
         if args.first == "--help" || args.first == "-h" {
             print("""
@@ -26,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                    record|gif|recordwindow|stop|pause|history|palette|folder|settings|quit
                                    [--pin|--edit|--upload|--redact|--ocr] [--delay N]
                    AtherScreenshot edit|pin|upload <file>
+                   AtherScreenshot snap <layout>   (arranges the window in use: left, "top right", maximize, center, restore…)
                    AtherScreenshot --mcp     (for AI agents: an MCP server on stdin/stdout)
             Any shortcut name from Settings works as a command too (e.g. CaptureRegionPin).
             If the app is already running, the command goes to that instance.
@@ -116,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if key.hasPrefix("Hotkey.") { self?.registerHotkeys() }
             if key == "AllowAgents" || key == "AgentPort" { Agent.apply() }
             if key == "MeetingDetect" { MeetingDetector.shared.apply() }
+            if ["WindowSnap", "SnapDrag", "SnapGreenButton"].contains(key) { WindowSnapper.shared.apply() }
             if key == "SaveFolder" { MeetingStore.shared.reload() }
             if ["ExpandAsYouType", "SkipFullscreen", "ExcludedApps", "TeamFile"].contains(key) { QuickPromptsMac.shared.apply() }
             if ["VoiceCommands", "LogPaths", "PreRollSeconds", "LogMaxMB", "CloudVietnamese", "SaveFolder", "CaptureCursor", "Hotkey.BugReport"].contains(key) {
@@ -139,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Agent.apply()
         UpdateController.shared.start()
         QuickPromptsMac.shared.start()
+        if !Settings.underTests { WindowSnapper.shared.start() }
         MeetingDetector.shared.apply()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MeetingPipeline.shared.resumePending() }
         if !Settings.underTests { NeoCollector.shared.restore() }
@@ -185,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Agent.stop()
         BugReports.shared.stop()
         QuickPromptsMac.shared.stop()
+        WindowSnapper.shared.stop()
         let finishWrites = {
             Output.waitForPendingSaves(timeout: 5)  // first: their completions may schedule library saves
             Library.shared.flush()
@@ -292,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
             if QuickPromptsMac.shared.started { QuickPromptsMac.shared.registerHotkeys() }  // prompts' own shortcuts
+            WindowSnapper.shared.registerHotkeys()  // last: a capture or prompt shortcut wins over a layout's
         }
         HotkeyStatus.shared.problems = problems
         if !problems.isEmpty && !hotkeysSuspended && !reportedProblems {
@@ -301,6 +308,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     private var reportedProblems = false
+
+    /// Gives a shortcut to a command, or a window layout (nil: the layouts window sets it itself). Whatever had it loses it.
+    static func assign(_ hotkey: String, to cmd: Cmd?) {
+        if let hk = Hotkey.parse(hotkey) {
+            for c in kCmds where c.cmd != cmd && Hotkey.parse(Settings.shared.hotkey(c.cmd)) == hk { Settings.shared.set("Hotkey." + c.cmd.rawValue, "") }
+            if cmd != nil { SnapStore.shared.update { $0.release(hotkey) } }
+        }
+        if let cmd { Settings.shared.set("Hotkey." + cmd.rawValue, hotkey) }
+    }
 
     // While a shortcut field is recording, our own hotkeys must not fire.
     func suspendHotkeys(_ on: Bool) {
@@ -351,6 +367,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(i)
         }
         menu.addItem(.separator())
+        menu.addItem(windowsMenu())
+        menu.addItem(.separator())
         for c in [Cmd.colorPicker, .ruler, .history, .palette] { add(c) }
         menu.addItem(.separator())
         let more = NSMenuItem(title: "Options", action: nil, keyEquivalent: "")
@@ -382,6 +400,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(.quit)
     }
 
+    /// "Windows": the layouts for the display the window in use is on, then the snapping settings.
+    func windowsMenu() -> NSMenuItem {
+        let item = NSMenuItem(title: "Arrange window", action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
+        let sub = NSMenu(), snap = WindowSnapper.shared
+        sub.autoenablesItems = false
+        func plain(_ title: String, _ action: Selector?) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            i.target = self
+            i.isEnabled = action != nil
+            sub.addItem(i)
+            return i
+        }
+        switch snap.state {
+        case .needsAccess: _ = plain("Allow Accessibility to arrange windows…", #selector(menuAllowAccess)); sub.addItem(.separator())
+        case .paused(let name): _ = plain("Paused while \(name) is running", nil); sub.addItem(.separator())
+        case .off: _ = plain("Turned off in Settings › Windows", nil); sub.addItem(.separator())
+        case .ready: break
+        }
+        let axis = WindowSnapper.frontAxis()
+        for l in snap.store.layouts[axis] where l.menu {
+            let i = plain(l.name, #selector(menuLayout(_:)))
+            i.representedObject = l.id
+            i.image = SnapIcon.image(l, axis)
+            i.isEnabled = snap.state == .ready
+            if let hk = Hotkey.parse(l.hotkey), !hk.menuKey.isEmpty, snap.problems[l.hotkey] == nil {
+                i.keyEquivalent = hk.menuKey
+                i.keyEquivalentModifierMask = hk.mods
+            }
+            if l.divider { sub.addItem(.separator()) }
+        }
+        if sub.items.last?.isSeparatorItem == false { sub.addItem(.separator()) }
+        let drag = plain(cmdDef(.toggleSnapDrag).title, #selector(menuCommand(_:)))
+        drag.representedObject = Cmd.toggleSnapDrag.rawValue
+        drag.state = s.bool("SnapDrag") ? .on : .off
+        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier, let name = app.localizedName {
+            plain("Leave \(name) alone", #selector(menuExclude)).state = snap.isExcluded(app) ? .on : .off
+        }
+        plain("Window layouts…", #selector(menuCommand(_:))).representedObject = Cmd.windowLayouts.rawValue
+        item.submenu = sub
+        return item
+    }
+    @objc private func menuLayout(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String else { return }
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        DispatchQueue.main.async { WindowSnapper.shared.runByUser(id, pid: pid) }
+    }
+    @objc private func menuAllowAccess() { QuickPromptsMac.askForAccessibility() }
+    @objc private func menuExclude() { WindowSnapper.shared.toggleExcluded(NSWorkspace.shared.frontmostApplication) }
+
     @objc private func menuCommand(_ item: NSMenuItem) {
         guard let raw = item.representedObject as? String, let c = Cmd(rawValue: raw) else { return }
         // Let the menu close before a capture freezes the screen.
@@ -404,6 +472,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .toggleGamepad: return s.bool("ShowGamepad")
         case .toggleAgents: return s.bool("AllowAgents")
         case .toggleQuickPrompts: return s.bool("ExpandAsYouType")
+        case .toggleSnapDrag: return s.bool("SnapDrag")
         case .toggleLogin: return SMAppService.mainApp.status == .enabled
         default: return nil
         }
@@ -418,6 +487,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if live == .hidden { return nil }
             return PaletteItem(id: d.cmd.rawValue, title: d.title, keywords: d.keywords, icon: d.icon, hint: Hotkey.display(s.hotkey(d.cmd)),
                                toggled: toggleState(d.cmd), tab: Area.of(d.cmd).tab, pinned: live == .pinned) { [weak self] in self?.execute(d.cmd) }
+        }
+        // The window in use when the palette opened is the one arranged.
+        if WindowSnapper.shared.state != .off {
+            let axis = WindowSnapper.frontAxis(), pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            items.insert(contentsOf: WindowSnapper.shared.store.layouts[axis].map { l in
+                PaletteItem(id: "snap:" + l.id, title: "Window: " + l.name, keywords: "arrange snap move resize tile magnet half split screen layout", image: SnapIcon.image(l, axis, height: 14),
+                            hint: Hotkey.display(l.hotkey), tab: Area.windows.tab) { WindowSnapper.shared.runByUser(l.id, pid: pid) }
+            }, at: 0)
         }
         // The Recent tab: newest captures and recordings, each with its own id so ranking tells them apart.
         let recent = Area.recent.tab
@@ -476,6 +553,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if Recorder.isActive { Recorder.current?.stop() } else if ScrollCapture.active != nil { ScrollCapture.cancel() } else { Toast.shared.show("Not recording") }
         case .pauseRecording: Recorder.current?.togglePause()
         case .bugReport: BugReports.shared.toggle()
+        case .windowLayouts: LayoutsWindow.show()
+        case .toggleSnapDrag: notifyToggle(c, s.toggle("SnapDrag"))
         case .recordMeeting: toggleMeeting()
         case .markMeeting:
             if let m = MeetingRecorder.current, let mk = m.mark() { Toast.shared.show("Marked \(MeetingFormat.clock(mk.time))", mk.label, ms: 1500) }
@@ -884,6 +963,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // able to send files or screenshots off the machine, and other commands need the user's OK.
     func runCli(_ args: [String], trusted: Bool = true) {
         guard let first = args.first, !first.isEmpty else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier   // before the question below comes forward
         if !trusted {
             let lower = args.map { $0.lowercased() }
             // Nothing sent off the Mac, and no letting AI agents in (turning the agent server on, or putting its
@@ -929,6 +1009,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         case "upload": files.forEach { upload(URL(fileURLWithPath: $0)) }; return
+        case "snap":   // `snap left two thirds`, or atherscreenshot://snap?left
+            let name = args.dropFirst().map { $0.hasPrefix("--") ? String($0.dropFirst(2)) : $0 }.joined(separator: " ")
+            if name.isEmpty { LayoutsWindow.show() } else { WindowSnapper.shared.runByUser(name, pid: front) }
+            return
         default: break
         }
         let cmd = kCliNames[first.lowercased()] ?? Cmd.allCases.first { $0.rawValue.lowercased() == first.lowercased() }
