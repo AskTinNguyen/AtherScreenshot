@@ -1,16 +1,16 @@
 {
-    "windows":  {
-                    "version":  "0.0.2.16",
-                    "url":  "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-Setup-0.0.2.exe",
-                    "sha256":  "7c78ed1b0f4164cba1cfcd83428d474bda7b6b30521a21917dfa1bff9be7df19",
-                    "size":  6462464,
-                    "notes":  "Meetings on Windows: record a call (Ctrl+Alt+M) with a transcript of who spoke, edit the audio by editing the text, the audio gallery, sound clean-up, the Boya Notra Neo voice recorder, M4A/WAV/FLAC export, one-click AI app setup, and tabs in the command palette."
-                },
-    "macos":  {
-                  "version":  "0.0.2.16",
-                  "url":  "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-0.0.2-macOS.zip",
-                  "sha256":  "5f98d9db866ca7faf5cec49d14f5b2370339677a12298ebf46fd71fe8712f189",
-                  "size":  7291086,
-                  "notes":  "Audio gallery with tags and stars, the Boya Notra Neo voice recorder over Bluetooth, one-click sound clean-up, Vietnamese transcripts, M4A/WAV/FLAC export, one-click AI app setup, and tabs in the ⌘K palette."
-              }
+    "windows": {
+        "version": "0.0.2.16",
+        "url": "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-Setup-0.0.2.exe",
+        "sha256": "7c78ed1b0f4164cba1cfcd83428d474bda7b6b30521a21917dfa1bff9be7df19",
+        "size": 6462464,
+        "notes": "Meetings on Windows: record a call (Ctrl+Alt+M) with a transcript of who spoke, edit the audio by editing the text, the audio gallery, sound clean-up, the Boya Notra Neo voice recorder, M4A/WAV/FLAC export, one-click AI app setup, and tabs in the command palette."
+    },
+    "macos": {
+        "version": "0.0.2.17",
+        "url": "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-0.0.2-macOS.zip",
+        "sha256": "f136c15872d3166e9d374bccc41a023ff1ade81cc20f8119333a7f20bd3b3960",
+        "size": 7807252,
+        "notes": "Window layouts: arrange windows the way Magnet does. Drag to an edge or corner, press \u2303\u2325 with an arrow, or point at a window's green button. Draw your own layouts, import your Magnet setup, and find them all in the \u2318K palette's Windows tab."
+    }
 }

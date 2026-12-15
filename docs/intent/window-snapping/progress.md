@@ -3,8 +3,8 @@
 - Working under rev: 1
 - Worker: the orchestrator session itself (the owner was away); a separate reviewer agent checked the diff
 - PR: https://github.com/AskTinNguyen/AtherScreenshot/pull/29
-- Current step: merge and publish
-- Next step: none
+- Current step: done (squash-merged as e1efbd5)
+- Next step: none. Published as Mac build 0.0.2.17 (2026-12-15)
 
 ## Acceptance
 
@@ -43,3 +43,8 @@
 - More than one display and a portrait display: arithmetic and pictures only.
 - macOS's own edge tiling was exercised through ⌥-drags, not by turning the setting on.
 - Windows that macOS won't let Accessibility move (some system dialogs) stay put, with a message.
+
+## Release
+
+`./build.sh publish` → "Published the Mac side of v0.0.2 (build 0.0.2.17)". Downloaded again from the release: macos 0.0.2.17,
+size and sha256 f136c158…3b3960 match latest.json, the signature is valid, windows is still 0.0.2.16.

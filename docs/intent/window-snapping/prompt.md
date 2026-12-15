@@ -1,7 +1,7 @@
 # Window Snapping: Arrange Windows Like Magnet (Mac)
 
 - Rev: 1
-- Status: active
+- Status: completed
 - Area: macOS
 - Owner: AskTinNguyen
 - Skill: `none`
