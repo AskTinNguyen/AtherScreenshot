@@ -95,6 +95,10 @@ struct Hotkey: Equatable {
         case "Tab": return "\t"
         case "Escape": return "\u{1b}"
         case "Delete": return "\u{8}"
+        case "Left": return String(UnicodeScalar(NSLeftArrowFunctionKey)!)
+        case "Right": return String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        case "Up": return String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        case "Down": return String(UnicodeScalar(NSDownArrowFunctionKey)!)
         default:
             if name.hasPrefix("F"), let n = Int(name.dropFirst()) { return String(UnicodeScalar(NSF1FunctionKey + n - 1)!) }
             return ""

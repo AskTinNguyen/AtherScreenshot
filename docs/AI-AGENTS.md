@@ -57,6 +57,8 @@ Coordinates are physical pixels on Windows and points on the Mac, with the prima
 | `upload_capture` | Uploads with the uploader from Settings › Upload and returns the link |
 | `list_quick_prompts` | The person's QuickPrompts (Windows): trigger, title, full text, source (`builtin`, `team`, `user`) and tags. `query` filters, `include_disabled` adds the ones turned off. Read-only, and never anything about what the person types |
 | `run_command` | Runs any command-palette command by its shortcut name, e.g. `CaptureScrolling` or `ToggleShowGamepad` |
+| `list_window_layouts` | Mac only. The window layouts with ids, names, shortcuts and the rectangle each gives on a `display`; `ready` says whether windows can be arranged |
+| `arrange_window` | Mac only. Puts a window (`window_id` / `window_title`, default the active one) into a `layout` (by id or name, optionally on another `display`; `restore` gives its old place back) or at `x`, `y`, `width`, `height`, and returns where it ended up. Needs Accessibility, and leaves the apps on the person's "Leave these apps alone" list alone |
 
 ### Markers and review notes
 

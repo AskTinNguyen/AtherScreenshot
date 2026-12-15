@@ -57,6 +57,7 @@ Checksums: [macOS](https://github.com/AskTinNguyen/AtherScreenshot/releases/down
 | 🗂️ **Gallery** | Tags, collections, smart folders, ratings, duplicates, find similar, version stacks and before/after compare |
 | 🔎 **Smart search** | Suggested tags, related-word search ("graph" finds charts), dates ("last week") and text inside images |
 | ☁️ **Share** | Copy to clipboard, pin to screen, optional upload (Imgur, custom endpoint or S3), and compress a video or picture to under 8, 25 or 50 MB (or any size) for chat apps and email |
+| 🪟 **Window layouts** | On the Mac: drag a window to an edge or corner, press a shortcut or pick from a menu, and it takes a half, third, quarter or any area you draw. Imports your Magnet setup ([how](#window-layouts-mac)) |
 | 💬 **QuickPrompts** | Type a short trigger and Space in any app, e.g. `doitforme`, and it becomes your saved prompt or phrase; or pick one from a list with `Ctrl+Alt+Space` (`⌃⌥P` on the Mac). Team starters built in, team prompts from a shared file, your last screenshot pasted along when you want ([how](#quickprompts)) |
 | ⌨️ **Automate** | Command palette, rebindable shortcuts, command line and `atherscreenshot://` links |
 | 🤖 **AI agents** | Claude Code, Codex and other MCP clients can take screenshots, record gameplay with markers, review videos frame by frame and search the gallery ([setup](#ai-agents-mcp)) |
@@ -79,6 +80,8 @@ OCR, tags and search run on your computer. Upload is off until you set it up. Au
 | Bug report: start / stop | `⌃⌥B` | `Ctrl+Alt+B` |
 | Record meeting audio: start / stop / mark a moment | `⌃⌥M` / `⌃⌥⇧M` | `Ctrl+Alt+M` / `Ctrl+Alt+Shift+M` |
 | Insert a QuickPrompt (pick from the list) | `⌃⌥P` | `Ctrl+Alt+Space` |
+| Window: left / right / up / down half | `⌃⌥←` `⌃⌥→` `⌃⌥↑` `⌃⌥↓` | (Windows Snap) |
+| Window: maximize / center / restore | `⌃⌥↩` / `⌃⌥C` / `⌃⌥⌫` | (Windows Snap) |
 
 macOS reserves `⌘⇧3/4/5`, so the Mac defaults use `⌃⌥`. In the gallery and editors, `Ctrl` on Windows replaces `⌘` on the Mac.
 
@@ -426,6 +429,30 @@ Save the prompts and phrases you type again and again, and insert them anywhere 
 - **Files:** your prompts are in `%APPDATA%\AtherScreenshot\quickprompts.json` (Mac: `~/Library/Application Support/AtherScreenshot/quickprompts.json`) (UTF-8, hand-editable; edits are picked up within seconds). A file that can't be read is left alone and copied to `quickprompts.json.bad`.
 - **AI agents:** the `list_quick_prompts` tool lets an agent read your prompt library (never what you type).
 
+### Window layouts (Mac)
+
+Arrange windows the way [Magnet](https://magnet.crowdcafe.com) does. (Windows has Snap built in, so this is on the Mac only.) Moving other apps' windows needs Accessibility; until you allow it, nothing changes and no shortcut is taken. If you already allowed it for QuickPrompts, it works right away.
+
+- **Drag** a window and let go when a preview shows where it will land:
+
+  | Drag to | The window takes |
+  |---|---|
+  | Left or right edge | That half; near the top or bottom of the edge, the upper or lower half of the display |
+  | A corner | That quarter |
+  | Top edge | The whole display |
+  | Bottom edge, left / middle / right | That third; between two of them, two thirds |
+
+  On a portrait display, the bottom edge gives the left and right halves and the side edges give the thirds. From the middle of the bottom edge, slide up a little for the center two thirds.
+
+  Drag it away again and it gets its old size back. Hold `⌥` to drag without snapping.
+- **Shortcuts:** `⌃⌥` with an arrow for halves, `↩` maximize, `C` center, `⌫` restore; `⌃⌥⌘←` / `⌃⌥⌘→` move the window to the previous or next display. With `⌃⌥⇧`: `U` `I` `J` `K` quarters, `D` `F` `G` thirds, `E` `R` `T` two thirds.
+- **Menus:** "Arrange window" in the menu bar, the palette's **Windows** tab (`⌃⌥K`), or rest the pointer on a window's green button.
+- **Your own layouts:** Window layouts… (menu bar, palette or Settings › Windows) lists them for landscape and portrait displays. Draw the area and the trigger areas on a grid, record a shortcut, rename, reorder, hide from the menus. **Add** has four columns, sixths and eighths ready-made.
+- **Coming from Magnet?** Setup › **Import from Magnet…** brings your layouts, trigger areas and shortcuts. Setup › **Use Magnet's shortcuts…** puts the letters on `⌃⌥` as in Magnet; five captures that use the same keys (upload, palette, annotate, GIF, OCR) move to `⌃⌥⇧`. While Magnet, Rectangle or another window manager runs, Ather Screenshot's layouts pause so windows aren't moved twice.
+- **Settings › Windows:** a gap between windows, how close to an edge a drag snaps, and apps to leave alone.
+- **macOS tiles windows too** (macOS 15 and later, System Settings › Desktop & Dock › Windows). If both are on, two previews show and the layout wins; turn one of them off.
+- **File:** layouts are in `~/Library/Application Support/AtherScreenshot/window-layouts.json`. Setup › **Save layouts to a file…** and **Open a layouts file…** carry them to another Mac.
+
 ### Command line and links
 
 ```
@@ -433,6 +460,7 @@ AtherScreenshot.exe region|fullscreen|monitor|window|last|scroll|ruler|ocr|color
                     record|gif|recordwindow|stop|pause|history|palette|folder|quit
                     [--pin|--edit|--upload|--redact|--ocr] [--delay N]
 AtherScreenshot.exe edit|pin|upload <file>
+AtherScreenshot snap <layout>     (Mac: left, "top right", maximize, center, restore…, for the window in use)
 start atherscreenshot://region?pin
 ```
 
@@ -460,7 +488,7 @@ AI agents such as Claude Code and Codex can drive Ather Screenshot through the [
    `--mcp` is a stdio MCP server that passes everything to the running app, and starts it if it isn't running. Clients that connect to a URL can use `http://127.0.0.1:47821/mcp` with the `Authorization: Bearer …` header the copied setup includes.
 3. Ask, e.g. *"Record the game window while you play the first level, mark every bug you see, then review the recording and list the bugs with timestamps."*
 
-The tools: meetings and the voice recorder: `start_meeting_recording`, `stop_meeting_recording`, `add_meeting_marker`, `list_meetings`, `get_meeting`, `organize_meeting`, `edit_meeting`, `export_meeting`, `transcribe_meeting`, `import_audio`, `save_meeting_audio`, `clean_up_sound`, `recorder_status`, `record_on_recorder`, `collect_from_recorder`. Screen and gallery: `get_status`, `list_windows`, `take_screenshot`, `start_recording`, `add_marker`, `pause_recording`, `stop_recording`, `get_video_frames`, `get_capture`, `read_text`, `list_captures`, `tag_capture`, `configure`, `open_in_editor`, `upload_capture`, `list_quick_prompts` (your QuickPrompts, read-only) and `run_command` (any palette command). Screenshots and recordings are saved in your captures folder and gallery as usual, with the tags and comments the agent gives them; markers are saved as review notes next to the video (`<video>.notes.json`), which the Windows video editor shows on their frames. All of it is in [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
+The tools: meetings and the voice recorder: `start_meeting_recording`, `stop_meeting_recording`, `add_meeting_marker`, `list_meetings`, `get_meeting`, `organize_meeting`, `edit_meeting`, `export_meeting`, `transcribe_meeting`, `import_audio`, `save_meeting_audio`, `clean_up_sound`, `recorder_status`, `record_on_recorder`, `collect_from_recorder`. Windows (Mac): `list_window_layouts`, `arrange_window`. Screen and gallery: `get_status`, `list_windows`, `take_screenshot`, `start_recording`, `add_marker`, `pause_recording`, `stop_recording`, `get_video_frames`, `get_capture`, `read_text`, `list_captures`, `tag_capture`, `configure`, `open_in_editor`, `upload_capture`, `list_quick_prompts` (your QuickPrompts, read-only) and `run_command` (any palette command). Screenshots and recordings are saved in your captures folder and gallery as usual, with the tags and comments the agent gives them; markers are saved as review notes next to the video (`<video>.notes.json`), which the Windows video editor shows on their frames. All of it is in [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
 
 **Privacy:** the server listens on 127.0.0.1 only and needs the private token in your settings folder (`agent-token`, readable only by you), so web pages and other computers can't reach it. It refuses requests from web pages even on this computer. A notification shows when an agent connects. Agents can see your screen and, through `upload_capture`, send files with the uploader you've set up, so allow only agents you trust.
 
@@ -497,6 +525,7 @@ How the Windows app differs from the Mac app:
   - On the Mac, triggers are ignored while an input method such as Vietnamese Telex is selected, because the keys pressed aren't the text that appears: switch to ABC/U.S. to type a trigger, or use the picker (`⌃⌥P`).
   - The Mac marks the pasted prompt as transient so clipboard managers skip it; Windows keeps it out of clipboard history. Mac full-screen apps (Safari, Xcode…) still expand; only full-screen games are skipped. Excluded apps take bundle ids or app names (`.exe` endings are ignored, so a list shared with Windows works).
 - **Meetings:** Windows transcribes with Windows speech recognition (no Vietnamese), writes no summary, and cleans up the sound without voice isolation; see [Meetings on Windows](#meetings-on-windows).
+- **Window layouts:** on the Mac only; Windows 11 has Snap built in.
 - **Updates:** Windows swaps the exe; the Mac swaps the app bundle, and only from the Applications folder (not from the disk image).
 
 ## Build from source

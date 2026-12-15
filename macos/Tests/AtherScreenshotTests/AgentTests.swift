@@ -183,7 +183,8 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(Array(tools.map(\.name).suffix(meetings.count)), meetings)
         XCTAssertEqual(Array(tools.map(\.name).dropLast(meetings.count)), ["get_status", "list_windows", "take_screenshot", "start_recording", "stop_recording", "pause_recording",
                                            "add_marker", "list_captures", "get_capture", "get_video_frames", "read_text", "tag_capture",
-                                           "configure", "open_in_editor", "upload_capture", "list_quick_prompts", "run_command"])
+                                           "configure", "open_in_editor", "upload_capture", "list_quick_prompts", "run_command",
+                                           "list_window_layouts", "arrange_window"])  // Mac only: window layouts
         for t in tools {
             XCTAssertTrue(JSONSerialization.isValidJSONObject(t.schema), t.name)
             XCTAssertEqual(t.schema["type"] as? String, "object", t.name)
