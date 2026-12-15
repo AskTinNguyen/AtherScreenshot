@@ -110,6 +110,13 @@ struct SnapLayouts: Codable, Equatable {
     }
     static func key(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
 
+    /// The same layout on a display of the other orientation, where the left and right thirds are the top and bottom ones.
+    func counterpart(of id: String, on a: SnapAxis) -> SnapLayout? {
+        let pairs = [("left", "top"), ("right", "bottom")].flatMap { l, p in ["Third", "TwoThirds"].map { (l + $0, p + $0) } }
+        let there = pairs.first { $0.0 == id || $0.1 == id }.map { a == .landscape ? $0.0 : $0.1 }
+        return self[a].first { $0.id == there ?? id && $0.kind == .area }
+    }
+
     // MARK: where windows go
 
     /// The window frame for an area of a display's usable part (without the menu bar and Dock). Each edge is rounded on
@@ -373,9 +380,8 @@ final class SnapStore: ObservableObject {
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try e.encode(l)
     }
-    /// nil when it isn't a layouts file, or has none.
+    /// nil when it isn't a layouts file. One without layouts is fine: someone may have deleted them all.
     static func decode(_ d: Data) -> SnapLayouts? {
-        guard let l = try? JSONDecoder().decode(SnapLayouts.self, from: d), !(l.landscape.isEmpty && l.portrait.isEmpty) else { return nil }
-        return l.cleaned()
+        (try? JSONDecoder().decode(SnapLayouts.self, from: d))?.cleaned()
     }
 }

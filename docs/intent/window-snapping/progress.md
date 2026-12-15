@@ -2,6 +2,7 @@
 
 - Working under rev: 1
 - Worker: the orchestrator session itself (the owner was away); a separate reviewer agent checked the diff
+- PR: https://github.com/AskTinNguyen/AtherScreenshot/pull/29
 - Current step: merge and publish
 - Next step: none
 
@@ -32,6 +33,10 @@
   ones kept their memory; ⌥ pressed just before letting go was ignored.
 - S5: after the fixes, four live runs in a row: 62 passed, 0 failed (two with a gap of 8). With the agent checks added: 65
   passed, 0 failed.
+
+- S6: two findings from the automated review on the pull request, both fixed with tests: thirds keep their layout when a window
+  moves between a landscape and a portrait display (`testTheSameLayoutOnTheOtherOrientation`), and deleting every layout
+  survives a restart (`testDeletingEveryLayoutStays`). `xcrun swift test`: 273 tests, 0 failures.
 
 ## Residual risk
 

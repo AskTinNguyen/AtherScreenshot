@@ -253,6 +253,24 @@ final class WindowSnapTests: XCTestCase {
         XCTAssertEqual(again.layouts.landscape[0].name, "Links")
     }
 
+    func testDeletingEveryLayoutStays() throws {
+        let d = try folder(), store = SnapStore(folder: d)
+        store.update { $0.landscape = []; $0.portrait = [] }
+        let again = SnapStore(folder: d)
+        XCTAssertFalse(again.unreadable)
+        XCTAssertTrue(again.layouts.landscape.isEmpty && again.layouts.portrait.isEmpty)
+    }
+
+    func testTheSameLayoutOnTheOtherOrientation() {
+        for (l, p) in [("leftThird", "topThird"), ("rightThird", "bottomThird"), ("leftTwoThirds", "topTwoThirds"), ("rightTwoThirds", "bottomTwoThirds"), ("centerThird", "centerThird"), ("left", "left")] {
+            XCTAssertEqual(all.counterpart(of: l, on: .portrait)?.id, p)
+            XCTAssertEqual(all.counterpart(of: p, on: .landscape)?.id, l)
+            XCTAssertEqual(all.counterpart(of: l, on: .landscape)?.id, l)
+        }
+        XCTAssertNil(all.counterpart(of: "center", on: .portrait), "only areas")
+        XCTAssertNil(all.counterpart(of: "", on: .portrait))
+    }
+
     func testAFileThatCantBeReadIsKept() throws {
         let d = try folder(), u = d.appendingPathComponent("window-layouts.json")
         try Data("{ broken".utf8).write(to: u)
@@ -270,7 +288,6 @@ final class WindowSnapTests: XCTestCase {
         XCTAssertEqual(Set(l.landscape.map(\.id)).count, 2, "two layouts can't share an id")
         XCTAssertTrue(l.landscape[1].menu && l.landscape[1].drag)
         XCTAssertNil(SnapStore.decode(Data("[]".utf8)))
-        XCTAssertNil(SnapStore.decode(Data(#"{"landscape":[],"portrait":[]}"#.utf8)))
     }
 
     func testExtrasFillTheDisplay() {

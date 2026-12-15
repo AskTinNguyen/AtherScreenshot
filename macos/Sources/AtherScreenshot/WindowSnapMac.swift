@@ -340,7 +340,7 @@ final class WindowSnapper {
             guard all.count > 1, let i = all.firstIndex(of: here) else { throw Failure(text: "There's only one display.") }
             let to = all[(i + (l.kind == .nextDisplay ? 1 : all.count - 1)) % all.count]
             // A window in a layout takes the same layout there (it may be portrait); any other keeps its relative place.
-            if untouched, let same = old.flatMap({ m in store.layouts[Self.axis(to)].first { $0.id == m.layout && $0.kind == .area } }) {
+            if untouched, let same = old.flatMap({ m in store.layouts.counterpart(of: m.layout, on: Self.axis(to)) }) {
                 return place(w, SnapLayouts.frame(same.area, Self.axis(to), in: Self.usable(to), gap: gap), on: to, original: original, layout: same.id)
             }
             return place(w, SnapLayouts.moved(now, from: Self.usable(here), to: Self.usable(to)), on: to, original: original, layout: l.id)
