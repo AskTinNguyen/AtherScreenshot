@@ -78,6 +78,7 @@ std::mutex statusMutex;
 BugVoiceStatus status;
 HWND panel = nullptr;
 bool recordingHudActive = false;
+bool statusBadgeVisible = true;
 std::unique_ptr<GamepadPoller> controllerMonitor;
 double lastControllerInput = 0;
 int lastControllerSlot = -1;
@@ -165,6 +166,10 @@ void SetInputHudRecording(bool recording) {
     recordingHudActive = recording;
     UpdateBugVoiceStatus(CurrentBugVoiceStatus());
 }
+void SetInputHudVisible(bool visible) {
+    statusBadgeVisible = visible;
+    UpdateBugVoiceStatus(CurrentBugVoiceStatus());
+}
 void HideBugVoicePanel() {
     if (panel) {
         KillTimer(panel, 1);
@@ -177,7 +182,7 @@ void UpdateBugVoiceStatus(const BugVoiceStatus& s) {
         std::lock_guard lock(statusMutex);
         status = s;
     }
-    if (!recordingHudActive || !DescribeBugVoice(CurrentBugVoiceStatus(), GetTickCount64() / 1000.0).visible) {
+    if (!recordingHudActive || !statusBadgeVisible || !DescribeBugVoice(CurrentBugVoiceStatus(), GetTickCount64() / 1000.0).visible) {
         HideBugVoicePanel();
         return;
     }

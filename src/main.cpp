@@ -493,6 +493,7 @@ void ShowHotkeyErrors() {
 }
 
 void ApplyEditorDefaults() {
+    SetInputHudVisible(g_settings.showStatusBadge);
     ConfigureGamepadIndicator(g_settings.showGamepad);
     SetEditorDefaults({g_settings.CapturesFolder(), g_iconBig, g_settings.styledExport, g_settings.saveToFile, g_settings.editorTray});
     SetVideoEditorOptions(g_settings.CapturesFolder(), g_iconBig);

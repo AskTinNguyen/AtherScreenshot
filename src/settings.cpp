@@ -188,6 +188,8 @@ void Settings::WriteTemplate(const std::vector<HotkeyDef>& defs) const {
         L"ShowKeys=0\r\n"
         L"; Draws a connected game controller (Xbox-style, XInput) in a corner of the video\r\n"
         L"ShowGamepad=0\r\n"
+        L"; Live microphone, controller and bug status badge during recording\r\n"
+        L"ShowStatusBadge=1\r\n"
         L"; topleft | topright | bottomleft | bottomright\r\n"
         L"GamepadCorner=bottomright\r\n"
         L"; How visible the controller is, 10-100 (percent)\r\n"
@@ -277,6 +279,7 @@ bool Settings::Load(const std::vector<HotkeyDef>& defs) {
         {L"Recording", L"ShowClicks", L"1"},
         {L"Recording", L"ShowKeys", L"0"},
         {L"Recording", L"ShowGamepad", L"0"},
+        {L"Recording", L"ShowStatusBadge", L"1"},
         {L"Recording", L"GamepadCorner", L"bottomright"},
         {L"Recording", L"GamepadOpacity", L"100"},
         {L"Recording", L"GpuCapture", L"1"},
@@ -331,6 +334,7 @@ bool Settings::Load(const std::vector<HotkeyDef>& defs) {
     showClicks = GetBool(L"Recording", L"ShowClicks", true);
     showKeys = GetBool(L"Recording", L"ShowKeys", false);
     showGamepad = GetBool(L"Recording", L"ShowGamepad", false);
+    showStatusBadge = GetBool(L"Recording", L"ShowStatusBadge", true);
     gamepadCorner = Lower(Get(L"Recording", L"GamepadCorner", L"bottomright"));
     gamepadOpacity = std::clamp(_wtoi(Get(L"Recording", L"GamepadOpacity", L"100").c_str()), 10, 100);
     gpuCapture = GetBool(L"Recording", L"GpuCapture", true);

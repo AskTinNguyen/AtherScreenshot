@@ -42,6 +42,7 @@ public:
     bool showClicks = true;
     bool showKeys = false;
     bool showGamepad = false;
+    bool showStatusBadge = true;
     std::wstring gamepadCorner = L"bottomright";  // topleft | topright | bottomleft | bottomright
     int gamepadOpacity = 100;                      // percent
     bool gpuCapture = true;

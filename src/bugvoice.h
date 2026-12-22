@@ -29,6 +29,7 @@ BugVoiceStatus CurrentBugVoiceStatus();
 void HideBugVoicePanel();
 void ConfigureGamepadIndicator(bool enabled);
 void SetInputHudRecording(bool recording);
+void SetInputHudVisible(bool visible);
 // The same painter as the live HUD, independent of its capture exclusion.
 BitmapPtr BugVoicePanelSnapshot(const BugVoiceStatus& status, double now);
 

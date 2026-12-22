@@ -180,7 +180,9 @@ void Window::Build() {
     add(Kind::Toggle, L"Recording", L"RecordCursor", L"Record mouse cursor", L"", L"1");
     add(Kind::Toggle, L"Recording", L"ShowClicks", L"Show clicks", L"Ripples where you click", L"1");
     add(Kind::Toggle, L"Recording", L"ShowKeys", L"Show keystrokes", L"Careful: also shows passwords you type", L"0");
-    add(Kind::Toggle, L"Recording", L"ShowGamepad", L"Show game controller", L"Larger controller in video; live connection and input indicator on screen", L"0");
+    add(Kind::Toggle, L"Recording", L"ShowGamepad", L"Show game controller", L"Larger controller overlay in the recorded video", L"0");
+    add(Kind::Toggle, L"Recording", L"ShowStatusBadge", L"Show status badge",
+        L"Microphone, controller and bug status during recording. Hiding it keeps voice commands and controller video overlay enabled", L"1");
     {
         Row* r = add(Kind::Choice, L"Recording", L"GamepadCorner", L"Controller corner", L"Where the controller goes in the video", L"bottomright");
         r->choices = {{L"bottomright", L"Bottom right"}, {L"bottomleft", L"Bottom left"}, {L"topright", L"Top right"}, {L"topleft", L"Top left"}};
@@ -190,7 +192,7 @@ void Window::Build() {
 
     header(L"Bug reports");
     add(Kind::Toggle, L"Bugs", L"VoiceCommands", L"Listen for “bug” / “done”",
-        L"Local English commands. Shows microphone level, heard speech and a persistent bug badge", L"0");
+        L"Local English commands. Optional status badge in Recording settings", L"0");
     {
         Row* r = add(Kind::Action, L"Bugs", L"RestartVoice", L"Retry bug voice input",
                      L"After changing Windows default microphone; listening must already be enabled", L"");
