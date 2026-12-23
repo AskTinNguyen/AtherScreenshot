@@ -180,12 +180,16 @@ void Settings::WriteTemplate(const std::vector<HotkeyDef>& defs) const {
         L"RecordCursor=1\r\n"
         L"RecordSystemAudio=1\r\n"
         L"RecordMicrophone=0\r\n"
+        L"; Microphone boost for narration and bug voice.wav only (0..20 dB); 0 keeps the original level\r\n"
+        L"MicrophoneGainDb=0\r\n"
         L"CountdownSeconds=3\r\n"
         L"ShowClicks=1\r\n"
         L"; Shows typed keys in the video. Off by default: it would also show passwords you type.\r\n"
         L"ShowKeys=0\r\n"
         L"; Draws a connected game controller (Xbox-style, XInput) in a corner of the video\r\n"
         L"ShowGamepad=0\r\n"
+        L"; Live microphone, controller and bug status badge during recording\r\n"
+        L"ShowStatusBadge=1\r\n"
         L"; topleft | topright | bottomleft | bottomright\r\n"
         L"GamepadCorner=bottomright\r\n"
         L"; How visible the controller is, 10-100 (percent)\r\n"
@@ -209,11 +213,11 @@ void Settings::WriteTemplate(const std::vector<HotkeyDef>& defs) const {
         L"AllowAgents=0\r\n"
         L"AgentPort=47821\r\n"
         L"\r\n[Bugs]\r\n"
-        L"; Bug reports: listen for \"bug start\" / \"bug stop\" (keeps the microphone open while on)\r\n"
+        L"; Bug reports: listen for \"bug\" / \"done\" (keeps the microphone open while on)\r\n"
         L"VoiceCommands=0\r\n"
         L"; Game logs copied into each bug: files, folders or wildcards separated by ;, e.g. %LOCALAPPDATA%\\MyGame\\Saved\\Logs\\*.log\r\n"
         L"LogPaths=\r\n"
-        L"; The clip starts this many seconds before \"bug start\"\r\n"
+        L"; The clip starts this many seconds before \"bug\"\r\n"
         L"PreRollSeconds=10\r\n"
         L"; A log bigger than this (MB) keeps only its end\r\n"
         L"LogMaxMB=20\r\n"
@@ -270,10 +274,12 @@ bool Settings::Load(const std::vector<HotkeyDef>& defs) {
         {L"Capture", L"AutoRedact", L"0"},
         {L"Recording", L"RecordSystemAudio", L"1"},
         {L"Recording", L"RecordMicrophone", L"0"},
+        {L"Recording", L"MicrophoneGainDb", L"0"},
         {L"Recording", L"CountdownSeconds", L"3"},
         {L"Recording", L"ShowClicks", L"1"},
         {L"Recording", L"ShowKeys", L"0"},
         {L"Recording", L"ShowGamepad", L"0"},
+        {L"Recording", L"ShowStatusBadge", L"1"},
         {L"Recording", L"GamepadCorner", L"bottomright"},
         {L"Recording", L"GamepadOpacity", L"100"},
         {L"Recording", L"GpuCapture", L"1"},
@@ -323,10 +329,12 @@ bool Settings::Load(const std::vector<HotkeyDef>& defs) {
     recordCursor = GetBool(L"Recording", L"RecordCursor", true);
     systemAudio = GetBool(L"Recording", L"RecordSystemAudio", true);
     microphone = GetBool(L"Recording", L"RecordMicrophone", false);
+    microphoneGainDb = std::clamp(_wtoi(Get(L"Recording", L"MicrophoneGainDb", L"0").c_str()), 0, 20);
     countdownSeconds = std::clamp(_wtoi(Get(L"Recording", L"CountdownSeconds", L"3").c_str()), 0, 10);
     showClicks = GetBool(L"Recording", L"ShowClicks", true);
     showKeys = GetBool(L"Recording", L"ShowKeys", false);
     showGamepad = GetBool(L"Recording", L"ShowGamepad", false);
+    showStatusBadge = GetBool(L"Recording", L"ShowStatusBadge", true);
     gamepadCorner = Lower(Get(L"Recording", L"GamepadCorner", L"bottomright"));
     gamepadOpacity = std::clamp(_wtoi(Get(L"Recording", L"GamepadOpacity", L"100").c_str()), 10, 100);
     gpuCapture = GetBool(L"Recording", L"GpuCapture", true);
