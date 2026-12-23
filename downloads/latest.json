@@ -1,16 +1,16 @@
 {
     "windows": {
-        "version": "0.0.2.13",
+        "version": "0.0.2.16",
         "url": "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-Setup-0.0.2.exe",
-        "sha256": "558fe82842f411b146155e2459269ba87c9fac4d0354453d7b4c9b5117a1ac4c",
-        "size": 5019648,
-        "notes": "Pen strokes in the video editor can now be scaled (corners) and turned (handle above) right after you draw them."
+        "sha256": "7c78ed1b0f4164cba1cfcd83428d474bda7b6b30521a21917dfa1bff9be7df19",
+        "size": 6462464,
+        "notes": "Meetings on Windows: record a call (Ctrl+Alt+M) with a transcript of who spoke, edit the audio by editing the text, the audio gallery, sound clean-up, the Boya Notra Neo voice recorder, M4A/WAV/FLAC export, one-click AI app setup, and tabs in the command palette."
     },
     "macos": {
-        "version": "0.0.2.14",
+        "version": "0.0.2.17",
         "url": "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-0.0.2-macOS.zip",
-        "sha256": "bc126e5055570214ea7cb7ad719a1b4d4c4c4aee2a165b354176e10207ac6ac3",
-        "size": 5046986,
-        "notes": "AI agents connect more safely: the --mcp bridge never sends the agent token, links can't turn agents on, and you're told whenever an agent is at work."
+        "sha256": "f136c15872d3166e9d374bccc41a023ff1ade81cc20f8119333a7f20bd3b3960",
+        "size": 7807252,
+        "notes": "Window layouts: arrange windows the way Magnet does. Drag to an edge or corner, press \u2303\u2325 with an arrow, or point at a window's green button. Draw your own layouts, import your Magnet setup, and find them all in the \u2318K palette's Windows tab."
     }
 }

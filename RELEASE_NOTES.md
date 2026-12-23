@@ -23,7 +23,66 @@
 - Controller recordings follow the active controller instead of an idle first slot; short button/trigger taps stay visible for 120 ms.
 - Bug voice has a persistent microphone/signal/recognition panel and elapsed **BUG STARTED** badge. Failed streams reconnect, rejected commands explain what happened, and Settings offers **Restart listener** after changing the default input. Speech stays local; Windows Vietnamese transcription is unchanged.
 
-## What's new in this update (build 0.0.2.14): safer connections for AI agents
+## What's new in this update (Mac, build 0.0.2.17): window layouts
+
+Arrange windows the way Magnet does, without another app running.
+
+- **Drag to snap:** drag a window to an edge for a half, a corner for a quarter, the top to maximize, or along the bottom for thirds and two thirds. A preview shows where it will land. Drag it away and its old size comes back; hold ⌥ to drag without snapping.
+- **Shortcuts:** ⌃⌥ with the arrows for halves, ↩ maximize, C center, ⌫ restore, and ⌃⌥⌘ ← → for the previous or next display. Quarters, thirds and two thirds are letters on ⌃⌥⇧. None of the capture shortcuts changed.
+- **Menus:** "Arrange window" in the menu bar, a new **Windows** tab in the ⌘K palette (so ⌘1–6 switch tabs), and a row of layouts when the pointer rests on a window's green button.
+- **Your own layouts:** draw the area and the trigger areas on a grid, give it a shortcut, and reorder the list, separately for landscape and portrait displays. Four columns, sixths and eighths are ready-made. Save them to a file for another Mac.
+- **Coming from Magnet:** import your layouts and shortcuts in one click, or switch to Magnet's default keys. While Magnet or another window manager runs, these layouts pause.
+- **Settings › Windows:** gaps between windows, how close to an edge a drag snaps, and apps to leave alone.
+- **For scripts and agents:** `AtherScreenshot snap left`, `atherscreenshot://snap?left`, and the agent tools `list_window_layouts` and `arrange_window`.
+- **Needs Accessibility** (System Settings › Privacy & Security). Until it's allowed, nothing changes; if you already allowed it for QuickPrompts, it works right after the update. Settings › Windows turns it off.
+
+## What's new in this update (Windows, build 0.0.2.16): Meetings, the voice recorder and one-click AI apps
+
+Windows catches up with the Mac's audio features. Everything happens on your PC; nothing is uploaded. Meeting folders
+are the same on both, so a meeting recorded on one opens on the other.
+
+- **Record a meeting:** press **Ctrl+Alt+M** during a Zoom, Teams, Meet or Slack call, and again to stop. Everyone else (what Windows plays, from all apps or only the call's program) and you (your microphone) are recorded on separate tracks. A small bar shows the time and a level for each, with Mark (**Ctrl+Alt+Shift+M**), Pause, Stop and Discard. When a call app starts using the microphone, a notification offers to record.
+- **Transcript with who spoke:** made on your PC with Windows speech recognition, each line marked **You** or **Others**. Vietnamese has no Windows recognizer: such recordings keep their audio and say they can't be transcribed here, rather than guessing.
+- **Meetings window and audio gallery:** search, play with the waveform, edit the audio by editing the text (cut words, remove filler words, repeats and long pauses), export the edited audio and transcript. Tag, star, rename and filter recordings, one or many at once.
+- **Clean up the sound:** rebuilds clipped peaks, mutes a recorder's start click, softens harsh "s" sounds and pops, filters rumble and brings speech to even loudness. The original is kept. (Windows has no on-device voice isolation, so background noise stays.)
+- **Save a recording as M4A, WAV or FLAC**, or a voice recorder's original file.
+- **Boya Notra Neo voice recorder:** set it up once (Settings › Voice recorder › Set up). The PC lists the recorders nearby, closest first, and a test recording proves yours works; then each recording you stop on it arrives as a meeting over Bluetooth, transcribed and cleaned up. "Collect recordings from Boya Notra Neo" in the palette or the tray pauses it so the Boya app can connect.
+- **Connect your AI apps in one click:** Settings › AI agents connects Claude, Claude Code, Codex and ChatGPT, Antigravity and Cursor, keeping a backup of each app's config.
+- **Agent tools for meetings and the recorder:** the Mac's 15 tools, from `start_meeting_recording` to `collect_from_recorder`.
+- **Command palette tabs:** Recent, Capture, Record, Audio and Prompts & AI, opening on the one you used last; Ctrl+1–5 switch. While something records, its stop, pause and mark controls sit on top of every tab.
+
+## What's new in this update (Mac, build 0.0.2.16): audio gallery, voice recorder, audio formats and one-click AI apps
+
+- **Audio gallery:** every meeting, opened audio file and voice-recorder recording as cards with their waveforms (Meetings › Audio gallery). Label them with tags, give them 1–5 stars, rename one or a batch at once ({n}, {name}, {date}, {length}), filter by stars, tags, source, date, length, transcript, summary, edits or cleaned-up sound, and sort by date, title, length or stars. ⌘- and ⇧-click select several; right-click, or 0–5, T and ⌫ in the gallery, act on all of them. The sidebar list filters and sorts the same way, and a meeting's stars and tags sit under its title.
+- **Boya Notra Neo voice recorder:** connect it once (Meetings › Connect a voice recorder…). The Mac finds the recorders nearby, closest first, so you pick yours, and a test recording proves it. Then every recording you stop on it lands in Meetings within seconds over Bluetooth, transcribed on your Mac, with the original file kept. Only your recorder is used; pause it from the Meetings sidebar to hand it back to the Boya app.
+- **Clean up the sound:** one click (Clean up › Clean up the sound) removes background noise with Apple's on-device voice isolation, evens out levels and brings speech to podcast loudness. Clipped peaks are rebuilt first, so a loud voice sounds less crunchy; harsh "s" sounds and breath pops are softened, a recorder's start click is muted, and a little of the room is kept so voices sound natural. Voice recorder recordings get it automatically. The original is always kept, and **Use the original sound** switches back.
+- **Control the voice recorder from the Mac:** start and stop a recording on it, turn its own noise reduction on or off, and see its battery and free space.
+- **Voice recorder mic level:** lower the Neo's microphone to 18 dB when your voice clips (Settings › Meetings, or the sidebar card); the app suggests it when a recording clips.
+- **Save a recording as M4A, WAV or FLAC** (or a voice recorder's original file) from Export.
+- **Connect your AI apps in one click:** Settings › AI agents connects Claude, Claude Code, Codex and ChatGPT, Antigravity and Cursor, with a backup of each app's config.
+- **New agent tools:** `organize_meeting` (rename, star and tag recordings, one or many), `list_meetings` filters (tags, stars, source, date) and sorting, `recorder_status`, `collect_from_recorder`, `save_meeting_audio`, `clean_up_sound` and `record_on_recorder`.
+- **Vietnamese transcripts:** recordings in Vietnamese (and other languages Apple's long-form recognizer doesn't have) are transcribed with Apple's on-device dictation model instead of failing. **⋯ › Transcribe again in** redoes one recording in another language without changing your setting.
+- **Command palette tabs:** ⌘K now has five tabs: Recent (the commands you ran last, your newest captures and recordings), Capture, Record, Audio and Prompts & AI. It opens on the one you used last (⇥ or ⌘1–5 switch). While a recording or meeting is running, its stop, pause and mark controls sit at the top of every tab. Typing still searches everything at once; tabs without a match fade.
+- **Fixed:** opening a short meeting while a longer one was on screen could close the app.
+
+## Earlier update (Mac, build 0.0.2.15): Meetings, a meeting recorder and audio editor
+
+Record a call's sound, get a transcript that says who spoke, and edit the audio by editing the text. Everything happens on
+your Mac; nothing is uploaded. The Mac app is at build 0.0.2.15; Windows stays at build 0.0.2.13.
+
+- **Record a meeting:** press **⌃⌥M** during a Zoom, Meet, Teams, Slack or FaceTime call, and again to stop. Everyone else (system audio, from all apps or only the call's app) and you (your microphone) are recorded on separate tracks. A small floating bar shows the time and a level meter for each, with Mark (**⌃⌥⇧M**), Pause, Stop and Discard.
+- **It offers when a call starts:** when a meeting app starts using the microphone, a notification asks "Record this meeting?", and when the call ends it offers to stop. Turn it off in Settings › Meetings.
+- **Transcript with who spoke:** after you stop, the meeting is transcribed on your Mac, each line marked **You** or **Others** with its time. Lines your microphone only picked up from the speakers are dropped as echo.
+- **Summary and outputs:** with Apple Intelligence (macOS 26 or later), a summary, key points, decisions and action items are written on your Mac; **Create** writes a follow-up email, show notes, key quotes or highlights.
+- **Meetings window** (menu bar › Meetings…): search every meeting by title, notes or what was said; play it with its waveform and marked moments; read the transcript, summary and your notes.
+- **Edit the audio by editing the text:** click a word to play from it, ⇧-click to select, and ⌫ cuts it. **Clean up** removes filler words (um, uh…), repeated words and long pauses in one click. **Play the edit** skips what you cut. Your recording is never changed.
+- **Export:** the edited audio (`edited.m4a`, with **Enhance** for even, clearer sound) and the transcript as Markdown, text, subtitles (SRT) or JSON.
+- **Any audio:** "Open audio to edit…" (or drop a file on the Meetings window) brings in podcasts, voice memos or a video's sound for the same transcript, clean-up and export.
+- **For AI agents:** each meeting keeps a `transcript.json` with every word's time, and new tools let agents record meetings, read transcripts, clean up and cut the audio, and export it (`start_meeting_recording`, `get_meeting`, `edit_meeting`, `export_meeting`, `import_audio` and more).
+- **Files:** each meeting is a folder in `Meetings` in your captures: `meeting.m4a` (to share), one track per source, `transcript.md` and `transcript.json`.
+- **Consent:** let people know you're recording; in many places it's required.
+
+## Earlier update (Mac, build 0.0.2.14): safer connections for AI agents
 
 AI agents (MCP) connect more safely, and nothing changes in how you set them up. The Mac app is at build 0.0.2.14;
 Windows stays at build 0.0.2.13 until its 0.0.2.14 is published.

@@ -10,6 +10,13 @@ enum Cmd: String, CaseIterable {
     case recordWindow = "RecordWindow"
     case pauseRecording = "PauseRecording"
     case bugReport = "BugReport"
+    case recordMeeting = "RecordMeeting"
+    case markMeeting = "MarkMeetingMoment"
+    case pauseMeeting = "PauseMeeting"
+    case meetings = "Meetings"
+    case openAudio = "OpenAudioToEdit"
+    case collectRecorder = "CollectFromRecorder"
+    case recordOnRecorder = "RecordOnRecorder"
     case copyLastBug = "CopyLastBugReport"
     case openBugsFolder = "OpenBugReportsFolder"
     case ruler = "ScreenRuler"
@@ -52,6 +59,8 @@ enum Cmd: String, CaseIterable {
     case toggleSave = "ToggleSaveToFile"
     case toggleCursor = "ToggleCaptureCursor"
     case toggleLogin = "ToggleLaunchAtLogin"
+    case windowLayouts = "WindowLayouts"
+    case toggleSnapDrag = "ToggleSnapByDragging"
     case settings = "EditSettings"
     case checkUpdates = "CheckForUpdates"
     case toggleAgents = "ToggleAiAgents"
@@ -80,6 +89,13 @@ let kCmds: [CmdDef] = [
     CmdDef(cmd: .recordWindow, title: "Record a window (follows it)", keywords: "video mp4 app track follow", icon: "macwindow.badge.plus", hotkey: "", capture: true),
     CmdDef(cmd: .pauseRecording, title: "Pause / resume recording", keywords: "break hold continue", icon: "pause.circle", hotkey: "", capture: false),
     CmdDef(cmd: .bugReport, title: "Bug report: start / stop", keywords: "bug issue playtest report voice clip logs game qa", icon: "ladybug", hotkey: "Ctrl+Alt+B", capture: true),
+    CmdDef(cmd: .recordMeeting, title: "Record meeting audio: start / stop", keywords: "meeting call zoom teams meet slack facetime audio sound voice podcast transcript notes minutes record", icon: "waveform.circle", hotkey: "Ctrl+Alt+M", capture: false),
+    CmdDef(cmd: .markMeeting, title: "Mark this moment in the meeting", keywords: "meeting marker flag bookmark important highlight", icon: "flag", hotkey: "Ctrl+Alt+Shift+M", capture: false),
+    CmdDef(cmd: .pauseMeeting, title: "Pause / resume meeting recording", keywords: "meeting break hold continue audio", icon: "pause.circle", hotkey: "", capture: false),
+    CmdDef(cmd: .meetings, title: "Meetings (recordings, transcripts, audio editor)", keywords: "meeting call transcript notes summary audio edit podcast library list play", icon: "waveform", hotkey: "", capture: false),
+    CmdDef(cmd: .openAudio, title: "Open audio to edit…", keywords: "audio podcast voice memo m4a mp3 wav edit transcribe clean filler words import", icon: "waveform.badge.plus", hotkey: "", capture: false),
+    CmdDef(cmd: .recordOnRecorder, title: "Boya Notra Neo: start / stop recording on it", keywords: "boya notra neo voice recorder record start stop remote dictaphone", icon: "record.circle.fill", hotkey: "", capture: false),
+    CmdDef(cmd: .collectRecorder, title: "Collect recordings from Boya Notra Neo: start / stop", keywords: "boya notra neo voice recorder bluetooth pull import transfer device dictaphone ogg meeting transcript", icon: "record.circle", hotkey: "", capture: false),
     CmdDef(cmd: .copyLastBug, title: "Copy last bug report", keywords: "bug clipboard paste slack files clip logs", icon: "doc.on.doc", hotkey: "", capture: false),
     CmdDef(cmd: .openBugsFolder, title: "Open bug reports folder", keywords: "bug finder directory files bundles", icon: "folder", hotkey: "", capture: false),
     CmdDef(cmd: .ruler, title: "Screen ruler", keywords: "measure pixels distance size length angle", icon: "ruler", hotkey: "", capture: true),
@@ -122,6 +138,8 @@ let kCmds: [CmdDef] = [
     CmdDef(cmd: .toggleSave, title: "Save to file after capture", keywords: "toggle setting disk png", icon: "square.and.arrow.down", hotkey: "", capture: false),
     CmdDef(cmd: .toggleCursor, title: "Include mouse cursor", keywords: "toggle setting pointer", icon: "cursorarrow", hotkey: "", capture: false),
     CmdDef(cmd: .toggleLogin, title: "Launch at login", keywords: "toggle startup boot autostart", icon: "power", hotkey: "", capture: false),
+    CmdDef(cmd: .windowLayouts, title: "Window layouts…", keywords: "window snap arrange tile magnet split half third quarter shortcuts edit import gap", icon: "rectangle.split.2x1", hotkey: "", capture: false),
+    CmdDef(cmd: .toggleSnapDrag, title: "Snap windows dragged to an edge", keywords: "toggle window snap arrange tile magnet drag corner", icon: "rectangle.lefthalf.inset.filled.arrow.left", hotkey: "", capture: false),
     CmdDef(cmd: .settings, title: "Settings", keywords: "preferences options config hotkeys shortcuts keyboard", icon: "gearshape", hotkey: "", capture: false),
     CmdDef(cmd: .toggleAgents, title: "Allow AI agents (MCP)", keywords: "toggle mcp claude codex agent ai automation llm", icon: "sparkles", hotkey: "", capture: false),
     CmdDef(cmd: .copyAgentSetup, title: "Copy AI agent setup (MCP)", keywords: "mcp claude codex agent ai config connect", icon: "doc.on.clipboard", hotkey: "", capture: false),
@@ -137,5 +155,6 @@ let kCliNames: [String: Cmd] = [
     "region": .region, "fullscreen": .fullscreen, "monitor": .monitor, "window": .window, "last": .lastRegion,
     "scroll": .scrolling, "ruler": .ruler, "ocr": .ocr, "color": .colorPicker, "record": .recordVideo,
     "gif": .recordGif, "recordwindow": .recordWindow, "stop": .stopRecording, "pause": .pauseRecording,
-    "history": .history, "palette": .palette, "folder": .openFolder, "settings": .settings, "quit": .quit,
+    "meeting": .recordMeeting, "mark": .markMeeting, "meetings": .meetings, "neo": .collectRecorder, "neo-record": .recordOnRecorder,
+    "layouts": .windowLayouts, "history": .history, "palette": .palette, "folder": .openFolder, "settings": .settings, "quit": .quit,
 ]

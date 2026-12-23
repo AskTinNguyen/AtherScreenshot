@@ -160,6 +160,27 @@ final class UISnapshotTests: XCTestCase {
         Toast.shared.hide()
     }
 
+    func testPaletteTabs() throws {
+        try XCTSkipIf(out == nil)
+        let now = LauncherContext(meeting: true)
+        let items = kCmds.filter { $0.cmd != .palette && $0.cmd.liveness(now) != .hidden }.sorted { Area.rank($0.cmd) < Area.rank($1.cmd) }.map { d in
+            PaletteItem(id: d.cmd.rawValue, title: d.title, keywords: d.keywords, icon: d.icon, hint: Hotkey.display(d.hotkey),
+                        tab: Area.of(d.cmd).tab, pinned: d.cmd.liveness(now) == .pinned) {}
+        }
+        let files = ["Ather_20261205_181204_112.png", "Ather_20261205_175530_904.mp4"].map {
+            PaletteItem(id: "recent:" + $0, title: $0, icon: $0.hasSuffix("mp4") ? "film" : "photo", hint: "Today 18:12", tab: Area.recent.tab) {}
+        } + [PaletteItem(id: "meeting:x", title: "Pricing call with Linh", icon: "record.circle", hint: "Today 16:14  ·  12:40", tab: Area.recent.tab) {}]
+        UserDefaults.standard.set([Cmd.meetings.rawValue, Cmd.ocr.rawValue, Cmd.region.rawValue], forKey: "PaletteTabsSnapshotMRU")
+        Palette.shared.show(items + files, mruKey: "PaletteTabsSnapshotMRU", tabs: Area.tabs.map(\.title), recentTab: Area.recent.tab)
+        if let v = NSApp.windows.first(where: { $0.isVisible && $0 is KeyablePanel })?.contentView { snap(v, "ui-palette-tabs") }
+        Palette.shared.close()
+        UserDefaults.standard.set(["recent:Ather_20261205_181204_112.png"], forKey: "PaletteTabsSnapshotMRU")
+        Palette.shared.show(items + files, mruKey: "PaletteTabsSnapshotMRU", tabs: Area.tabs.map(\.title), recentTab: Area.recent.tab)
+        if let v = NSApp.windows.first(where: { $0.isVisible && $0 is KeyablePanel })?.contentView { snap(v, "ui-palette-recent") }
+        Palette.shared.close()
+        UserDefaults.standard.removeObject(forKey: "PaletteTabsSnapshotMRU")
+    }
+
     func testSettingsView() throws {
         try XCTSkipIf(out == nil)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 900), styleMask: [.titled], backing: .buffered, defer: false)

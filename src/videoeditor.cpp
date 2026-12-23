@@ -1088,7 +1088,10 @@ public:
                 Invalidate();  // only when there's a new frame (the playhead moves with it)
             }
             const auto [from, to] = loop ? LoopRange() : std::pair{edit.trimStart, edit.trimEnd};
-            const bool atEnd = player->Now() >= to - 0.01;
+            // The sequence player hands over at a clip's last 0.02 s, and stops when that clip is the last one, so a
+            // tick landing there finds it stopped just short of `to`: that's the end too (or the loop would stop).
+            const double now = player->Now();
+            const bool atEnd = now >= to - 0.02 || (!player->Playing() && now >= to - 0.1);
             if (loop && atEnd) {  // round again, still playing
                 player->Seek(from);
                 if (!player->Playing()) player->Play();
