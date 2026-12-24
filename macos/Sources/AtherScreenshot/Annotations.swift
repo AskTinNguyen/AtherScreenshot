@@ -62,6 +62,10 @@ struct Annot: Codable {
     var step = 0
     var wrap: CGFloat?     // text: wrap width, so notes stay on the canvas
     var layer: ImageLayer?
+    var home: Home?        // text that was moved or wrapped to fit a turned picture
+
+    // Where the text would be without that, so turning back puts it back. Counts while the text is still as `placed`.
+    struct Home { var center: CGPoint, wrap: CGFloat?, placed: CGRect }
 
     private enum CodingKeys: String, CodingKey { case tool, color, level, unit, pts, text, step, wrap }
 
@@ -269,9 +273,16 @@ enum Render {
         out.annots = st.annots.map { a in
             var b = a
             if a.tool == .text {
-                let r = textRect(a), c = turned(CGPoint(x: r.midX, y: r.midY), by: turns, in: size)
+                let now = textRect(a), home = a.home.flatMap { $0.placed == now ? $0 : nil }
+                if let home { b.wrap = home.wrap }
+                let r = textRect(b), c = turned(home?.center ?? CGPoint(x: r.midX, y: r.midY), by: turns, in: size)
                 b.pts = [CGPoint(x: c.x - r.width / 2, y: c.y - r.height / 2)]
-                if before.insetBy(dx: -1, dy: -1).contains(r) { b = kept(b, in: f) }   // text already cut off stays where it is
+                b.home = nil
+                if home != nil || before.insetBy(dx: -1, dy: -1).contains(now) {   // text already cut off stays where it is
+                    let wrap = b.wrap
+                    b = kept(b, in: f)
+                    b.home = Annot.Home(center: c, wrap: wrap, placed: textRect(b))
+                }
             } else {
                 b.pts = a.pts.map { turned($0, by: turns, in: size) }
             }

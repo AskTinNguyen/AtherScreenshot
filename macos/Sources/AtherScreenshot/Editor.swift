@@ -599,13 +599,14 @@ final class Editor: NSObject, NSWindowDelegate {
     }
 
     func applyCollage(undoable: Bool = true) {
-        guard let spec = collage else { return }
+        guard var spec = collage else { return }
         canvas.commitText()
         if undoable { canvas.pushUndo() }
         // Turned screenshots, and a turned collage, stay turned in the new layout.
         let whole = canvas.state.turns, one = CGSize(width: base.width, height: base.height)
-        var turns: [Int: Int] = [:]
-        for l in canvas.state.annots.compactMap(\.layer) { if let s = l.slot { turns[s] = (l.turns - whole) & 3 } }
+        var turns: [Int: Int] = [:], old: [Int: Annot] = [:]
+        for a in canvas.state.annots { if let l = a.layer, let s = l.slot { turns[s] = (l.turns - whole) & 3; old[s] = a } }
+        if !old.isEmpty { spec.order.removeAll { old[$0] == nil } }   // deleted screenshots stay deleted
         let r = Collage.layout(spec, unit: unit, turns: turns)
         var others = canvas.state.annots.filter { $0.layer?.slot == nil }
         var layers: [Annot] = []
@@ -614,6 +615,11 @@ final class Editor: NSObject, NSWindowDelegate {
             var a = Annot(tool: .image, color: 6, level: 0, unit: unit, pts: [rect.origin, CGPoint(x: rect.maxX, y: rect.maxY)])
             a.layer = ImageLayer(image: spec.images[slot], source: spec.sources[slot], radius: r.radius, shadow: spec.shadow, slot: slot,
                                  turns: ((turns[slot] ?? 0) + whole) & 3)
+            if let o = old[slot], let l = o.layer {   // its own border and opacity stay
+                (a.color, a.level) = (o.color, o.level)
+                a.layer?.border = l.border
+                a.layer?.opacity = l.opacity
+            }
             layers.append(a)
         }
         others.insert(contentsOf: layers, at: 0)

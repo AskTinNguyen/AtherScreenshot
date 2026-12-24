@@ -177,6 +177,26 @@ final class RotationTests: XCTestCase {
         XCTAssertEqual(e.canvas.state.annots[0].wrap, 560)
     }
 
+    // Moving text to fit the turned picture isn't for good: turning back puts it back, unless it was changed.
+    func testTurningBackRestoresText() {
+        let e = editor(pattern(600, 200))
+        var t = Annot(tool: .text, color: 0, level: 0, unit: 1, pts: [CGPoint(x: 20, y: 5)], text: "A note that is much wider than the turned picture is, so it wraps")
+        t.wrap = 560
+        let r = Render.textRect(t)
+        func same(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.minX - b.minX) < 0.01 && abs(a.minY - b.minY) < 0.01 && a.size == b.size }
+        for turns in [[1, -1], [-1, 1], [1, 1, 1, 1], [1, 1, -1, -1]] {
+            e.canvas.state.annots = [t]
+            for n in turns { e.canvas.rotate(n) }
+            XCTAssertTrue(same(Render.textRect(e.canvas.state.annots[0]), r), "\(turns): \(Render.textRect(e.canvas.state.annots[0])), was \(r)")
+        }
+        e.canvas.state.annots = [t]
+        e.canvas.rotate(1)
+        e.canvas.state.annots[0] = e.canvas.state.annots[0].moved(0, 100)   // moved by hand: turns from there
+        let moved = Render.textRect(e.canvas.state.annots[0])
+        e.canvas.rotate(-1)
+        XCTAssertEqual(Render.textRect(e.canvas.state.annots[0]).midX, moved.midY, accuracy: 0.5)
+    }
+
     // A selected image layer turns by itself, around its middle.
     func testSelectedLayerTurnsByItself() {
         let e = editor(pattern(200, 120)), img = pattern(40, 30)
@@ -188,6 +208,30 @@ final class RotationTests: XCTestCase {
         let out = e.export()
         XCTAssertEqual(out.width, 200)
         XCTAssertTrue(pixels(out.cropping(to: CGRect(x: 105, y: 45, width: 30, height: 40))!) == turnedPixels(img, 1))
+    }
+
+    func testCollageKeepsDeletionsBordersAndOpacity() {
+        let e = editor(pattern(1, 1)), imgs = [pattern(160, 100), pattern(90, 130), pattern(120, 120)], c = e.canvas
+        e.collage = CollageSpec(images: imgs, sources: imgs.map { _ in nil })
+        e.applyCollage(undoable: false)
+        XCTAssertEqual(c.state.annots.count, 3)
+        c.selected = 1
+        c.deleteSelected()
+        c.state.annots[0].layer?.border = true
+        c.state.annots[0].layer?.opacity = 0.5
+        c.state.annots[0].color = 2
+        c.selected = 0
+        c.rotate(1)
+        XCTAssertEqual(c.state.annots.map { $0.layer!.slot }, [0, 2])
+        XCTAssertEqual(c.state.annots.map { $0.layer!.turns }, [1, 0])
+        XCTAssertEqual(c.state.annots[0].layer?.border, true)
+        XCTAssertEqual(c.state.annots[0].layer?.opacity, 0.5)
+        XCTAssertEqual(c.state.annots[0].color, 2)
+        c.undo()
+        c.undo()
+        XCTAssertEqual(c.state.annots.count, 3)
+        e.applyCollage()
+        XCTAssertEqual(c.state.annots.map { $0.layer!.slot }, [0, 1, 2])
     }
 
     func testCollageKeepsItsTurns() throws {
