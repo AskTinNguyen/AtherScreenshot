@@ -7,10 +7,10 @@
         "notes": "Meetings on Windows: record a call (Ctrl+Alt+M) with a transcript of who spoke, edit the audio by editing the text, the audio gallery, sound clean-up, the Boya Notra Neo voice recorder, M4A/WAV/FLAC export, one-click AI app setup, and tabs in the command palette."
     },
     "macos": {
-        "version": "0.0.2.17",
+        "version": "0.0.2.18",
         "url": "https://github.com/AskTinNguyen/AtherScreenshot/releases/download/v0.0.2/AtherScreenshot-0.0.2-macOS.zip",
-        "sha256": "f136c15872d3166e9d374bccc41a023ff1ade81cc20f8119333a7f20bd3b3960",
-        "size": 7807252,
-        "notes": "Window layouts: arrange windows the way Magnet does. Drag to an edge or corner, press \u2303\u2325 with an arrow, or point at a window's green button. Draw your own layouts, import your Magnet setup, and find them all in the \u2318K palette's Windows tab."
+        "sha256": "e6dc34daa01349c456c11b82e6f502bee539f5d024715eeec38e034c706297a7",
+        "size": 7823484,
+        "notes": "Rotate pictures in the editor: click the rotate button, or press \u2318\u21e7R (right) or \u2318\u21e7L (left). Crop and annotations turn with the picture. Select an inserted picture or a collage screenshot to turn only that one."
     }
 }
