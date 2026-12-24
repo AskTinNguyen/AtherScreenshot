@@ -241,7 +241,7 @@ final class Editor: NSObject, NSWindowDelegate {
         info.w = img.width
         info.h = img.height
         let url = Output.newCaptureURL(ext: "png", info: info)
-        library.noteEdit(url, from: p.source, info: info, edited: !p.state.annots.isEmpty || img.width != p.base.width || img.height != p.base.height,
+        library.noteEdit(url, from: p.source, info: info, edited: !p.state.annots.isEmpty || p.state.turns != 0 || img.width != p.base.width || img.height != p.base.height,
                                 includes: includes(p), collage: collage != nil)
         batch?.left += 1
         Output.savePNG(img, to: url) { [weak self] ok in
@@ -476,13 +476,18 @@ final class Editor: NSObject, NSWindowDelegate {
         redacting = true
         Toast.shared.show("Looking for sensitive text…", "Emails, IPs, keys, tokens, card and phone numbers", ms: 8000)
         let (img, f) = Render.raster(base, canvas.state), unit = unit   // includes image layers and added space
-        let id = tray[current].id
+        let id = tray[current].id, turns = canvas.state.turns, size = Render.extent(base, canvas.state).size
         OCR.async({ OCR.findSensitive(try OCR.words(img)).map { $0.offsetBy(dx: f.minX, dy: f.minY) } }) { [weak self] r in
             guard let self else { return }
             self.redacting = false
             switch r {
             case .failure(let e): Toast.shared.show("Auto-redact failed", e.localizedDescription)
-            case .success(let rects):
+            case .success(var rects):
+                // Turned while the text was being read: the boxes turn along, or they'd miss what they hide.
+                if let j = self.tray.firstIndex(where: { $0.id == id }) {
+                    let now = j == self.current ? self.canvas.state.turns : self.tray[j].state.turns
+                    rects = rects.map { Render.turned($0, by: now - turns, in: size) }
+                }
                 if rects.isEmpty { Toast.shared.show("Nothing sensitive found", "It can only redact text that OCR can read."); return }
                 if let j = self.tray.firstIndex(where: { $0.id == id }), j != self.current {   // switched to another picture meanwhile
                     self.tray[j].undo.append(self.tray[j].state)
@@ -533,6 +538,8 @@ final class Editor: NSObject, NSWindowDelegate {
             ("Undo", "", "arrow.uturn.backward", "⌘Z", { [weak self] in self?.canvas.undo() }),
             ("Redo", "", "arrow.uturn.forward", "⌘⇧Z", { [weak self] in self?.canvas.redo() }),
             ("Auto-redact sensitive text", "privacy ocr email key token", "eye.slash", "⌘R", { [weak self] in self?.autoRedact() }),
+            ("Rotate right", "turn clockwise 90 photo picture orientation sideways", "rotate.right", "⌘⇧R", { [weak self] in self?.canvas.rotate(1) }),
+            ("Rotate left", "turn counterclockwise anticlockwise 90 photo picture orientation sideways", "rotate.left", "⌘⇧L", { [weak self] in self?.canvas.rotate(-1) }),
             ("Styled export (background, shadow, rounded corners)", "pretty share", "sparkles", styled ? "On  ⌘E" : "Off  ⌘E", { [weak self] in self?.toggleStyled() }),
             ("Copy annotations", "shapes", "square.on.square", "⌘⇧C", { [weak self] in self?.copyAnnotations() }),
             ("Paste annotations", "shapes", "square.on.square.dashed", "⌘⇧V", { [weak self] in self?.pasteAnnotations() }),
@@ -595,18 +602,23 @@ final class Editor: NSObject, NSWindowDelegate {
         guard let spec = collage else { return }
         canvas.commitText()
         if undoable { canvas.pushUndo() }
-        let r = Collage.layout(spec, unit: unit)
+        // Turned screenshots, and a turned collage, stay turned in the new layout.
+        let whole = canvas.state.turns, one = CGSize(width: base.width, height: base.height)
+        var turns: [Int: Int] = [:]
+        for l in canvas.state.annots.compactMap(\.layer) { if let s = l.slot { turns[s] = (l.turns - whole) & 3 } }
+        let r = Collage.layout(spec, unit: unit, turns: turns)
         var others = canvas.state.annots.filter { $0.layer?.slot == nil }
         var layers: [Annot] = []
         for (pos, slot) in spec.order.enumerated() {
-            let rect = r.rects[pos]
+            let rect = Render.turned(r.rects[pos], by: whole, in: one)
             var a = Annot(tool: .image, color: 6, level: 0, unit: unit, pts: [rect.origin, CGPoint(x: rect.maxX, y: rect.maxY)])
-            a.layer = ImageLayer(image: spec.images[slot], source: spec.sources[slot], radius: r.radius, shadow: spec.shadow, slot: slot)
+            a.layer = ImageLayer(image: spec.images[slot], source: spec.sources[slot], radius: r.radius, shadow: spec.shadow, slot: slot,
+                                 turns: ((turns[slot] ?? 0) + whole) & 3)
             layers.append(a)
         }
         others.insert(contentsOf: layers, at: 0)
         canvas.state.annots = others
-        canvas.state.crop = CGRect(origin: .zero, size: r.size)
+        canvas.state.crop = Render.turned(CGRect(origin: .zero, size: r.size), by: whole, in: one)
         canvas.state.fill = CollageSpec.backgrounds[spec.background].1
         canvas.selected = nil
         canvas.changed(pixels: true)
@@ -761,7 +773,7 @@ final class EditorCanvas: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    var extent: CGRect { CGRect(x: 0, y: 0, width: base.width, height: base.height) }
+    var extent: CGRect { Render.extent(base, state) }
     var visible: CGRect { Render.frame(base, state) }
 
     // Fit, never larger than 1 point per capture point.
@@ -894,6 +906,27 @@ final class EditorCanvas: NSView {
         changed(pixels: a.tool.isRaster)
     }
 
+    // Quarter turns, 1 right and -1 left: the selected image layer, else the whole picture with everything on it.
+    func rotate(_ turns: Int) {
+        guard !busy else { return }
+        commitText()
+        pushUndo()
+        if let s = selected, state.annots.indices.contains(s), let l = state.annots[s].layer {
+            state.annots[s].layer?.turns = (l.turns + turns) & 3
+            if let slot = l.slot {   // a collage makes room for its new shape
+                editor?.applyCollage(undoable: false)
+                selected = state.annots.firstIndex { $0.layer?.slot == slot }
+                needsDisplay = true
+                return
+            }
+            let r = state.annots[s].rect
+            state.annots[s].pts = [CGPoint(x: r.midX - r.height / 2, y: r.midY - r.width / 2), CGPoint(x: r.midX + r.height / 2, y: r.midY + r.width / 2)]
+        } else {
+            state = Render.turned(state, by: turns, base: base)
+        }
+        changed(pixels: true)
+    }
+
     var nextStep: Int { (state.annots.filter { $0.tool == .step }.map(\.step).max() ?? 0) + 1 }
 
     func commitText() {
@@ -955,6 +988,8 @@ final class EditorCanvas: NSView {
         }
         item("Bring to front") { [weak self] in self?.reorderSelected(front: true) }
         item("Send to back") { [weak self] in self?.reorderSelected(front: false) }
+        item("Rotate right") { [weak self] in self?.rotate(1) }
+        item("Rotate left") { [weak self] in self?.rotate(-1) }
         menu.addItem(.separator())
         item("Rounded corners", on: l.radius > 0) { [weak self] in guard let self else { return }; self.editLayer(i) { $0.radius = $0.radius > 0 ? 0 : 8 * self.unit } }
         item("Shadow", on: l.shadow) { [weak self] in self?.editLayer(i) { $0.shadow.toggle() } }
@@ -966,8 +1001,8 @@ final class EditorCanvas: NSView {
         item("Actual size") { [weak self] in
             guard let self else { return }
             self.pushUndo()
-            let r = self.state.annots[i].rect
-            self.state.annots[i].pts = [r.origin, CGPoint(x: r.minX + CGFloat(l.image.width), y: r.minY + CGFloat(l.image.height))]
+            let r = self.state.annots[i].rect, flat = l.turns & 1 == 0
+            self.state.annots[i].pts = [r.origin, CGPoint(x: r.minX + CGFloat(flat ? l.image.width : l.image.height), y: r.minY + CGFloat(flat ? l.image.height : l.image.width))]
             self.changed(pixels: true)
         }
         item("Delete") { [weak self] in self?.deleteSelected() }
@@ -1261,7 +1296,8 @@ final class EditorCanvas: NSView {
                 else if !pasteImage() { NSSound.beep() }
             case kVK_ANSI_D: duplicateSelected()
             case kVK_ANSI_E: ed.toggleStyled()
-            case kVK_ANSI_R: ed.autoRedact()
+            case kVK_ANSI_R: shift ? rotate(1) : ed.autoRedact()
+            case kVK_ANSI_L where shift: rotate(-1)
             case kVK_ANSI_S: shift ? ed.saveAs() : ed.save()
             case kVK_ANSI_P: ed.pin()
             case kVK_ANSI_K: ed.commandPalette()
@@ -1785,6 +1821,7 @@ final class EditorToolbar: NSView {
         let right = NSStackView(views: [
             button("arrow.uturn.backward", "Undo  (⌘Z)", #selector(undoClicked)),
             button("arrow.uturn.forward", "Redo  (⌘⇧Z)", #selector(redoClicked)),
+            button("rotate.right", "Rotate right  (⌘⇧R)  ·  ⌥-click: left  (⌘⇧L)", #selector(rotateClicked)),
             button("eye.slash", "Auto-redact  (⌘R)", #selector(redactClicked)),
             styled,
             button("pin", "Pin to screen  (⌘P)", #selector(pinClicked)),
@@ -1834,6 +1871,7 @@ final class EditorToolbar: NSView {
     @objc private func larger() { editor.map { $0.canvas.setLevel($0.canvas.level + 1) } }
     @objc private func undoClicked() { editor?.canvas.undo() }
     @objc private func redoClicked() { editor?.canvas.redo() }
+    @objc private func rotateClicked() { editor?.canvas.rotate(NSEvent.modifierFlags.contains(.option) ? -1 : 1) }
     @objc private func redactClicked() { editor?.autoRedact() }
     @objc private func styledClicked() { editor?.toggleStyled() }
     @objc private func pinClicked() { editor?.pin() }
