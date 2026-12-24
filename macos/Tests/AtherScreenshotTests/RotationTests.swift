@@ -281,11 +281,15 @@ final class RotationTests: XCTestCase {
         XCTAssertGreaterThan(box.height, box.width)
     }
 
-    func testToolbarFitsTheSmallestWindow() {
+    func testToolbarButtonTurnsAndFitsTheSmallestWindow() {
         let e = editor(pattern(100, 100))
         func stacks(_ v: NSView) -> [NSStackView] { v.subviews.flatMap { ($0 as? NSStackView).map { [$0] } ?? stacks($0) } }
         let bars = stacks(e.window.contentView!).filter { $0.superview is EditorToolbar }
         XCTAssertEqual(bars.count, 2)
         XCTAssertLessThanOrEqual(bars.reduce(28) { $0 + $1.fittingSize.width }, e.window.minSize.width)
+        let button = bars.flatMap(\.arrangedSubviews).compactMap { $0 as? NSButton }.first { $0.toolTip?.hasPrefix("Rotate right") == true }
+        XCTAssertNotNil(button?.image)
+        button?.performClick(nil)
+        XCTAssertEqual(e.canvas.state.turns, 1)
     }
 }
