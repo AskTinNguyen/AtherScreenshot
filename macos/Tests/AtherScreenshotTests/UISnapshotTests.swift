@@ -49,6 +49,27 @@ final class UISnapshotTests: XCTestCase {
         e.window.close()
     }
 
+    func testEditorRotated() throws {
+        try XCTSkipIf(out == nil)
+        let e = Editor.open(sample(), scale: 2)
+        e.window.setContentSize(NSSize(width: 1150, height: 760))
+        e.canvas.state.annots = [
+            Annot(tool: .arrow, color: 0, level: 2, unit: 2, pts: [CGPoint(x: 300, y: 600), CGPoint(x: 600, y: 260)]),
+            Annot(tool: .rect, color: 5, level: 1, unit: 2, pts: [CGPoint(x: 60, y: 90), CGPoint(x: 1340, y: 200)]),
+            Annot(tool: .step, color: 4, level: 2, unit: 2, pts: [CGPoint(x: 900, y: 500)], step: 1),
+            Annot(tool: .pixelate, color: 0, level: 2, unit: 2, pts: [CGPoint(x: 520, y: 110), CGPoint(x: 950, y: 180)]),
+            Annot(tool: .text, color: 6, level: 2, unit: 2, pts: [CGPoint(x: 700, y: 620)], text: "Looks good", wrap: 660),
+        ]
+        e.canvas.changed(pixels: true)
+        snap(e.window.contentView!, "ui-editor-rotate-0")
+        e.canvas.rotate(1)
+        snap(e.window.contentView!, "ui-editor-rotate-right")
+        e.canvas.rotate(1)
+        snap(e.window.contentView!, "ui-editor-rotate-180")
+        e.dirty = false
+        e.window.close()
+    }
+
     func testEditorSpaceAndOverlay() throws {
         try XCTSkipIf(out == nil)
         let e = Editor.open(sample(), scale: 2)

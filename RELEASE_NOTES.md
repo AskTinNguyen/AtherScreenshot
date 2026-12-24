@@ -10,6 +10,11 @@
 - **Updates:** from 0.0.2 on, the Mac app updates itself too ("Check for updates…" in the menu bar or the palette). Run it from Applications, not from the disk image.
 - **Controllers:** on the Mac, Xbox, PlayStation and MFi controllers work directly.
 
+## What's new in this update (Mac, build 0.0.2.18): rotate pictures
+
+- **Rotate a picture in the editor:** click the new rotate button to turn it 90° to the right, or ⌥-click to turn it left (⌘⇧R and ⌘⇧L; also in the editor's ⌘K). The crop, added space and annotations turn with it, text and step numbers stay upright, and ⌘Z undoes it.
+- **Turn one picture on the canvas:** select an inserted picture, or a screenshot in a collage, and rotate to turn only that one. It's also in its right-click menu.
+
 ## What's new in this update (Mac, build 0.0.2.17): window layouts
 
 Arrange windows the way Magnet does, without another app running.

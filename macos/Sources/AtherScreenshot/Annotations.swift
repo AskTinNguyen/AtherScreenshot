@@ -49,6 +49,7 @@ struct ImageLayer {
     var border = false
     var opacity: CGFloat = 1
     var slot: Int?             // index into the collage's images, when part of a collage layout
+    var turns = 0              // quarter turns clockwise
 }
 
 struct Annot: Codable {
@@ -61,6 +62,10 @@ struct Annot: Codable {
     var step = 0
     var wrap: CGFloat?     // text: wrap width, so notes stay on the canvas
     var layer: ImageLayer?
+    var home: Home?        // text that was moved or wrapped to fit a turned picture
+
+    // Where the text would be without that, so turning back puts it back. Counts while the text is still as `placed`.
+    struct Home { var center: CGPoint, wrap: CGFloat?, placed: CGRect }
 
     private enum CodingKeys: String, CodingKey { case tool, color, level, unit, pts, text, step, wrap }
 
@@ -80,6 +85,7 @@ struct DocState {
     var annots: [Annot] = []
     var crop: CGRect?      // the document frame in image coordinates; inside the image it crops, outside it adds space
     var fill: CGColor?     // background for space outside the image; nil is transparent
+    var turns = 0          // quarter turns clockwise of the image; annotations and crop are in the turned image's coordinates
 }
 
 enum Render {
@@ -137,8 +143,13 @@ enum Render {
 
     // MARK: pixel tools (blur, pixelate, magnify), applied in order on top of the base image
 
+    // The whole screenshot, as turned.
+    static func extent(_ base: CGImage, _ st: DocState) -> CGRect {
+        st.turns & 1 == 1 ? CGRect(x: 0, y: 0, width: base.height, height: base.width) : CGRect(x: 0, y: 0, width: base.width, height: base.height)
+    }
+
     static func frame(_ base: CGImage, _ st: DocState) -> CGRect {
-        let extent = CGRect(x: 0, y: 0, width: base.width, height: base.height)
+        let extent = extent(base, st)
         guard var f = st.crop?.integral, f.width >= 1, f.height >= 1 else { return extent }
         if !f.intersects(extent) && !st.annots.contains(where: { $0.tool == .image }) { f = extent }
         return f
@@ -146,17 +157,18 @@ enum Render {
 
     // Everything under the annotations, covering the document frame: fill, the screenshot, image layers.
     static func raster(_ base: CGImage, _ st: DocState) -> (CGImage, CGRect) {
-        let extent = CGRect(x: 0, y: 0, width: base.width, height: base.height)
+        let extent = extent(base, st)
         let f = frame(base, st)
         let layers = st.annots.filter { $0.tool == .image && $0.layer != nil }
-        if f == extent && layers.isEmpty { return (base, f) }
+        let plain = f == extent && layers.isEmpty
+        if plain && st.turns & 3 == 0 { return (base, f) }
         guard let ctx = makeContext(width: Int(f.width), height: Int(f.height)) else { return (base, extent) }
         ctx.translateBy(x: -f.minX, y: -f.minY)
-        if let fill = st.fill {
+        if let fill = st.fill, !plain {   // only turned: a see-through screenshot stays see-through
             ctx.setFillColor(fill)
             ctx.fill(f)
         }
-        drawImageFlipped(ctx, base, in: extent)
+        drawImageFlipped(ctx, base, in: extent, turns: st.turns)
         for a in layers { drawLayer(a, ctx) }
         return (ctx.makeImage() ?? base, f)
     }
@@ -182,7 +194,7 @@ enum Render {
         ctx.addPath(path)
         ctx.clip()
         ctx.interpolationQuality = .high
-        drawImageFlipped(ctx, l.image, in: r)
+        drawImageFlipped(ctx, l.image, in: r, turns: l.turns)
         ctx.restoreGState()
         if l.border {
             ctx.addPath(path)
@@ -232,6 +244,64 @@ enum Render {
             }
         }
         return (sharedCIContext.createCGImage(cur, from: extent) ?? bg, f)
+    }
+
+    // MARK: rotation, in quarter turns clockwise
+
+    // Where a point or area of an image of `size` ends up once the image is turned.
+    static func turned(_ p: CGPoint, by turns: Int, in size: CGSize) -> CGPoint {
+        switch turns & 3 {
+        case 1: return CGPoint(x: size.height - p.y, y: p.x)
+        case 2: return CGPoint(x: size.width - p.x, y: size.height - p.y)
+        case 3: return CGPoint(x: p.y, y: size.width - p.x)
+        default: return p
+        }
+    }
+
+    static func turned(_ r: CGRect, by turns: Int, in size: CGSize) -> CGRect {
+        Geo.norm(turned(CGPoint(x: r.minX, y: r.minY), by: turns, in: size), turned(CGPoint(x: r.maxX, y: r.maxY), by: turns, in: size))
+    }
+
+    // The document turned: the screenshot, its frame and image layers turn, and annotations stay on what they mark.
+    // Text and step numbers stay upright.
+    static func turned(_ st: DocState, by turns: Int, base: CGImage) -> DocState {
+        let size = extent(base, st).size, before = frame(base, st)
+        var out = st
+        out.turns = (st.turns + turns) & 3
+        out.crop = st.crop.map { turned($0, by: turns, in: size) }
+        let f = frame(base, out)
+        out.annots = st.annots.map { a in
+            var b = a
+            if a.tool == .text {
+                let now = textRect(a), home = a.home.flatMap { $0.placed == now ? $0 : nil }
+                if let home { b.wrap = home.wrap }
+                let r = textRect(b), c = turned(home?.center ?? CGPoint(x: r.midX, y: r.midY), by: turns, in: size)
+                b.pts = [CGPoint(x: c.x - r.width / 2, y: c.y - r.height / 2)]
+                b.home = nil
+                if home != nil || before.insetBy(dx: -1, dy: -1).contains(now) {   // text already cut off stays where it is
+                    let wrap = b.wrap
+                    b = kept(b, in: f)
+                    b.home = Annot.Home(center: c, wrap: wrap, placed: textRect(b))
+                }
+            } else {
+                b.pts = a.pts.map { turned($0, by: turns, in: size) }
+            }
+            if let l = a.layer { b.layer?.turns = (l.turns + turns) & 3 }
+            return b
+        }
+        return out
+    }
+
+    // Moves text inside `f`, wrapping it narrower when it's too wide.
+    private static func kept(_ a: Annot, in f: CGRect) -> Annot {
+        var b = a, r = textRect(a)
+        if r.width > f.width {
+            b.wrap = f.width
+            r = textRect(b)
+        }
+        b.pts = [CGPoint(x: max(f.minX, min(r.minX, f.maxX - r.width)), y: max(f.minY, min(r.minY, f.maxY - r.height)))]
+        if let w = b.wrap { b.wrap = max(r.width.rounded(.up), min(w, f.maxX - b.pts[0].x)) }   // typing more wraps at the edge
+        return b
     }
 
     // MARK: vector drawing in image coordinates on a flipped (y-down) context

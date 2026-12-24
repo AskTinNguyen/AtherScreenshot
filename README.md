@@ -506,6 +506,8 @@ How the Windows app differs from the Mac app:
   - Windows process names (msedge, Code, WindowsTerminal…) count as the matching apps for suggested tags.
   - The library is scanned a few seconds after startup, so the app starts instantly.
   - The window is opaque dark rather than translucent.
+- **Annotation editor:**
+  - Rotating a picture (90° left or right) is on the Mac only for now.
 - **Video editor:**
   - Auto captions use Windows speech recognition (SAPI dictation), on this PC.
   - The emoji field uses Win+. for the full picker.

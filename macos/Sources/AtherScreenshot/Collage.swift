@@ -49,8 +49,12 @@ enum Collage {
         var scale: CGFloat                // applied by the size preset
     }
 
-    static func layout(_ spec: CollageSpec, unit: CGFloat) -> Result {
-        let sizes = spec.order.map { CGSize(width: spec.images[$0].width, height: spec.images[$0].height) }
+    // `turns`: quarter turns of the screenshots that were turned, by slot.
+    static func layout(_ spec: CollageSpec, unit: CGFloat, turns: [Int: Int] = [:]) -> Result {
+        let sizes = spec.order.map { slot -> CGSize in
+            let img = spec.images[slot]
+            return (turns[slot] ?? 0) & 1 == 1 ? CGSize(width: img.height, height: img.width) : CGSize(width: img.width, height: img.height)
+        }
         let g = CollageSpec.steps[spec.gap] * unit
         let m = CollageSpec.steps[spec.margin] * unit * 2
         var (content, rects) = place(sizes, spec.layout, gap: g)

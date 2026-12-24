@@ -132,9 +132,19 @@ func makeContext(width: Int, height: Int, flipped: Bool = true) -> CGContext? {
     return ctx
 }
 
-// Draws a CGImage upright into a flipped (y-down) context.
-func drawImageFlipped(_ ctx: CGContext, _ img: CGImage, in r: CGRect) {
+// Draws a CGImage upright into a flipped (y-down) context. `turns`: quarter turns clockwise; `r` is where the turned
+// image goes.
+func drawImageFlipped(_ ctx: CGContext, _ img: CGImage, in r: CGRect, turns: Int = 0) {
     ctx.saveGState()
+    if turns & 3 != 0 {   // whole numbers, not sin and cos, so pixels land exactly on pixels
+        let (c, s): (CGFloat, CGFloat) = [(1, 0), (0, 1), (-1, 0), (0, -1)][turns & 3]
+        let size = turns & 1 == 1 ? CGSize(width: r.height, height: r.width) : r.size
+        ctx.concatenate(CGAffineTransform(a: c, b: s, c: -s, d: c, tx: r.midX, ty: r.midY))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(img, in: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height))
+        ctx.restoreGState()
+        return
+    }
     ctx.translateBy(x: r.minX, y: r.maxY)
     ctx.scaleBy(x: 1, y: -1)
     ctx.draw(img, in: CGRect(origin: .zero, size: r.size))
